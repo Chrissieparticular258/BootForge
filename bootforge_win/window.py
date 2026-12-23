@@ -8,7 +8,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from PyQt6.QtCore import QTimer, Qt
-from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtGui import QFont, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -28,6 +29,7 @@ from PyQt6.QtWidgets import (
 from bootforge_ui import __version__
 from bootforge_win.backend import AsyncHelper, WinTaskController
 from bootforge_win.dialogs import AboutDialog, PreflightDialog, UpdatesWinDialog
+from bootforge_win.icons import load_brand_pixmap, make_vector_icon, make_vector_pixmap
 from engine.updater import UpdateCheckResult, check_for_update
 from bootforge_win.theme import (
     RESOURCE_ROOT,
@@ -74,15 +76,22 @@ class BootForgeMainWindow(QMainWindow):
         self._visible_devices: List[Dict[str, Any]] = []
         self._selected_device_path = ""
         self._show_locked = False
+        self._deps: Optional[Dict[str, Any]] = None
         self._log_count = 0
         self._syncing_dropdown = False
         self._latest_update_result: Optional[UpdateCheckResult] = None
+        self._allow_close_now = False
+
+        self._toast_timer = QTimer(self)
+        self._toast_timer.setSingleShot(True)
+        self._toast_timer.timeout.connect(lambda: self._toast_banner.setVisible(False))
 
         prefs = load_win_prefs()
         self._simple_mode = prefs.get("mode", "simple") != "advanced"
         self._dark_theme = prefs.get("theme", "dark") != "light"
 
         self._build_ui()
+        self._install_shortcuts()
         self.apply_theme()
         self.set_simple_mode(self._simple_mode, persist=False)
 
@@ -91,8 +100,9 @@ class BootForgeMainWindow(QMainWindow):
         self._task_ctrl.job_done.connect(self._handle_job_done)
         self._task_ctrl.busy_changed.connect(self._handle_busy_changed)
 
-        # Initial device scan
+        # Initial device & dependency scan
         self.refresh_devices()
+        self.refresh_deps()
         if prefs.get("auto_check_updates", True) and os.environ.get("BOOTFORGE_NO_STARTUP_UPDATE") != "1":
             QTimer.singleShot(3000, self._schedule_startup_update_check)
 
@@ -116,10 +126,9 @@ class BootForgeMainWindow(QMainWindow):
         # Branding
         h_brand = QHBoxLayout()
         h_brand.setSpacing(8)
-        lbl_logo = QLabel("🔥")
-        f_l = QFont()
-        f_l.setPointSize(16)
-        lbl_logo.setFont(f_l)
+        lbl_logo = QLabel()
+        lbl_logo.setPixmap(load_brand_pixmap(24))
+        lbl_logo.setFixedSize(24, 24)
         h_brand.addWidget(lbl_logo)
         lbl_title = QLabel("BootForge")
         lbl_title.setObjectName("GroupTitle")
@@ -128,6 +137,12 @@ class BootForgeMainWindow(QMainWindow):
         f_t.setPointSize(13)
         lbl_title.setFont(f_t)
         h_brand.addWidget(lbl_title)
+
+        self._btn_update_pill = QPushButton("")
+        self._btn_update_pill.setObjectName("UpdatePill")
+        self._btn_update_pill.setVisible(False)
+        self._btn_update_pill.clicked.connect(self._open_updates)
+        h_brand.addWidget(self._btn_update_pill)
         th_lay.addLayout(h_brand)
 
         th_lay.addStretch()
@@ -182,34 +197,39 @@ class BootForgeMainWindow(QMainWindow):
         h_mode.addWidget(self._btn_mode_adv)
         th_lay.addLayout(h_mode)
 
-        # Quick utility buttons
-        self._btn_toggle_console = QPushButton("💻")
-        self._btn_toggle_console.setToolTip("Afficher ou masquer la console")
+        # Quick utility icon buttons (crisp vector icons, zero emojis)
+        self._btn_toggle_console = QPushButton()
+        self._btn_toggle_console.setFixedSize(34, 32)
+        self._btn_toggle_console.setToolTip(f"{t('app_console_tip')} (Ctrl+L)")
         self._btn_toggle_console.setCheckable(True)
         self._btn_toggle_console.toggled.connect(self._toggle_console)
         th_lay.addWidget(self._btn_toggle_console)
 
-        self._btn_theme = QPushButton("🌙" if self._dark_theme else "☀️")
+        self._btn_theme = QPushButton()
+        self._btn_theme.setFixedSize(34, 32)
         self._btn_theme.setToolTip(t("app_theme_tip"))
         self._btn_theme.clicked.connect(self._toggle_theme)
         th_lay.addWidget(self._btn_theme)
 
-        self._btn_lang = QPushButton("FR 🇫🇷" if get_current_language() == "fr" else "EN 🇬🇧")
+        self._btn_lang = QPushButton("FR" if get_current_language() == "fr" else "EN")
         self._btn_lang.setToolTip(t("app_lang_tip"))
         self._btn_lang.clicked.connect(self._toggle_language)
         th_lay.addWidget(self._btn_lang)
 
-        self._btn_tools = QPushButton("⚙️")
+        self._btn_tools = QPushButton()
+        self._btn_tools.setFixedSize(34, 32)
         self._btn_tools.setToolTip(t("app_tools_tip"))
         self._btn_tools.clicked.connect(self._open_preflight)
         th_lay.addWidget(self._btn_tools)
 
-        self._btn_updates = QPushButton("🔄")
+        self._btn_updates = QPushButton()
+        self._btn_updates.setFixedSize(34, 32)
         self._btn_updates.setToolTip(t("app_updates_tip"))
         self._btn_updates.clicked.connect(self._open_updates)
         th_lay.addWidget(self._btn_updates)
 
-        self._btn_about = QPushButton("ℹ️")
+        self._btn_about = QPushButton()
+        self._btn_about.setFixedSize(34, 32)
         self._btn_about.setToolTip(t("app_about_tip"))
         self._btn_about.clicked.connect(self._open_about)
         th_lay.addWidget(self._btn_about)
@@ -223,8 +243,9 @@ class BootForgeMainWindow(QMainWindow):
         db_lay.setContentsMargins(16, 8, 16, 8)
         db_lay.setSpacing(10)
 
-        lbl_usb_ic = QLabel("🔌")
-        db_lay.addWidget(lbl_usb_ic)
+        self._lbl_usb_ic = QLabel()
+        self._lbl_usb_ic.setFixedSize(18, 18)
+        db_lay.addWidget(self._lbl_usb_ic)
 
         self._lbl_usb = QLabel(t("app_device_label"))
         self._lbl_usb.setObjectName("GroupTitle")
@@ -241,7 +262,7 @@ class BootForgeMainWindow(QMainWindow):
         db_lay.addWidget(self._lbl_dev_meta)
 
         self._chk_show_locked = QCheckBox(f"{t('app_system_disks')} (0)")
-        self._chk_show_locked.setToolTip("Afficher les disques système Windows verrouillés en lecture seule")
+        self._chk_show_locked.setToolTip(t("app_locked_tip"))
         self._chk_show_locked.toggled.connect(self._on_toggle_locked)
         db_lay.addWidget(self._chk_show_locked)
 
@@ -254,14 +275,15 @@ class BootForgeMainWindow(QMainWindow):
         # ================= TOAST BANNER =================
         self._toast_banner = QFrame()
         self._toast_banner.setObjectName("Card")
-        self._toast_banner.setStyleSheet("background-color: #D92654; color: #FFFFFF; border: none; border-radius: 6px;")
+        self._toast_banner.setStyleSheet("background-color: #2563EB; color: #FFFFFF; border: none; border-radius: 6px;")
         tb_lay = QHBoxLayout(self._toast_banner)
         tb_lay.setContentsMargins(14, 6, 14, 6)
         self._lbl_toast_msg = QLabel()
         self._lbl_toast_msg.setStyleSheet("color: #FFFFFF; font-weight: 600;")
         tb_lay.addWidget(self._lbl_toast_msg, 1)
-        btn_close_toast = QPushButton("✕")
-        btn_close_toast.setStyleSheet("background: transparent; border: none; color: #FFFFFF; font-weight: bold;")
+        btn_close_toast = QPushButton()
+        btn_close_toast.setIcon(make_vector_icon("close", color="#FFFFFF", size=14))
+        btn_close_toast.setStyleSheet("background: transparent; border: none;")
         btn_close_toast.clicked.connect(lambda: self._toast_banner.setVisible(False))
         tb_lay.addWidget(btn_close_toast)
         self._toast_banner.setVisible(False)
@@ -330,7 +352,9 @@ class BootForgeMainWindow(QMainWindow):
         self._btn_clear_log = QPushButton(t("bar_journal_clear"))
         self._btn_clear_log.clicked.connect(self._clear_logs)
         c_top.addWidget(self._btn_clear_log)
-        btn_hide_log = QPushButton("✕")
+        btn_hide_log = QPushButton()
+        btn_hide_log.setIcon(make_vector_icon("close", color="#94A3B8", size=13))
+        btn_hide_log.setStyleSheet("background: transparent; border: none;")
         btn_hide_log.clicked.connect(lambda: self._btn_toggle_console.setChecked(False))
         c_top.addWidget(btn_hide_log)
         cw_lay.addLayout(c_top)
@@ -338,6 +362,7 @@ class BootForgeMainWindow(QMainWindow):
         self._txt_console = QPlainTextEdit()
         self._txt_console.setObjectName("ConsoleText")
         self._txt_console.setReadOnly(True)
+        self._txt_console.setMaximumBlockCount(1500)
         self._txt_console.setFixedHeight(140)
         cw_lay.addWidget(self._txt_console)
 
@@ -351,8 +376,14 @@ class BootForgeMainWindow(QMainWindow):
         sb_lay.setContentsMargins(16, 7, 16, 7)
         sb_lay.setSpacing(12)
 
+        self._lbl_status_dot = QLabel()
+        self._lbl_status_dot.setFixedSize(9, 9)
+        self._lbl_status_dot.setStyleSheet("background-color: #10B981; border-radius: 4px;")
+        sb_lay.addWidget(self._lbl_status_dot)
+
         self._lbl_status_badge = QLabel(t("status_badge_ready"))
         self._lbl_status_badge.setObjectName("MonoLabel")
+        self._lbl_status_badge.setVisible(False)
         sb_lay.addWidget(self._lbl_status_badge)
 
         self._lbl_status_msg = QLabel(t("status_ready"))
@@ -367,6 +398,7 @@ class BootForgeMainWindow(QMainWindow):
         self._progress_bar.setFixedWidth(190)
         self._progress_bar.setRange(0, 100)
         self._progress_bar.setValue(0)
+        self._progress_bar.setTextVisible(False)
         sb_lay.addWidget(self._progress_bar)
 
         self._lbl_pct = QLabel("0 %")
@@ -387,7 +419,19 @@ class BootForgeMainWindow(QMainWindow):
 
     def apply_theme(self) -> None:
         self.setStyleSheet(build_qss(self._dark_theme))
-        self._btn_theme.setText("🌙" if self._dark_theme else "☀️")
+        ic_fg = "#E2E8F0" if self._dark_theme else "#334155"
+        accent = "#60A5FA" if self._dark_theme else "#2563EB"
+        self._btn_tab_direct.setIcon(make_vector_icon("disc", color=accent, size=15))
+        self._btn_tab_ventoy.setIcon(make_vector_icon("layers", color=ic_fg, size=15))
+        self._btn_tab_toolbox.setIcon(make_vector_icon("wrench", color=ic_fg, size=15))
+        self._btn_tab_catalog.setIcon(make_vector_icon("download", color=ic_fg, size=15))
+        self._btn_toggle_console.setIcon(make_vector_icon("terminal", color=ic_fg, size=16))
+        self._btn_theme.setIcon(make_vector_icon("sun" if self._dark_theme else "moon", color=ic_fg, size=16))
+        self._btn_tools.setIcon(make_vector_icon("settings", color=ic_fg, size=16))
+        self._btn_updates.setIcon(make_vector_icon("update", color=ic_fg, size=16))
+        self._btn_about.setIcon(make_vector_icon("info", color=ic_fg, size=16))
+        self._lbl_usb_ic.setPixmap(make_vector_pixmap("usb", color=accent, size=18))
+        self._btn_refresh_dev.setIcon(make_vector_icon("refresh", color=ic_fg, size=14))
         self._view_direct._part_map.set_dark(self._dark_theme)
         self._view_ventoy._part_map.set_dark(self._dark_theme)
 
@@ -404,7 +448,7 @@ class BootForgeMainWindow(QMainWindow):
 
     def apply_language(self) -> None:
         lang = get_current_language()
-        self._btn_lang.setText("FR 🇫🇷" if lang == "fr" else "EN 🇬🇧")
+        self._btn_lang.setText("FR" if lang == "fr" else "EN")
         self._btn_lang.setToolTip(t("app_lang_tip"))
         self._btn_toggle_console.setToolTip(t("app_console_tip"))
         self._btn_theme.setToolTip(t("app_theme_tip"))
@@ -454,7 +498,7 @@ class BootForgeMainWindow(QMainWindow):
             self._chk_show_locked.setVisible(True)
             self._btn_toggle_console.setVisible(True)
             self._btn_log_count.setVisible(True)
-            self._lbl_status_badge.setVisible(True)
+            self._lbl_status_badge.setVisible(self._task_ctrl.is_busy())
             self._progress_bar.setVisible(True)
             self._lbl_pct.setVisible(True)
 
@@ -471,8 +515,13 @@ class BootForgeMainWindow(QMainWindow):
         self._rebuild_device_dropdown()
 
     def _switch_tab(self, idx: int) -> None:
+        ic_fg = "#E2E8F0" if self._dark_theme else "#334155"
+        accent = "#60A5FA" if self._dark_theme else "#2563EB"
+        icon_names = ("disc", "layers", "wrench", "download")
         for i, b in enumerate(self._nav_tabs):
-            b.setChecked(i == idx)
+            active = i == idx
+            b.setChecked(active)
+            b.setIcon(make_vector_icon(icon_names[i], color=accent if active else ic_fg, size=15))
         self._stack.setCurrentIndex(idx)
 
     def _toggle_console(self, checked: bool) -> None:
@@ -565,7 +614,7 @@ class BootForgeMainWindow(QMainWindow):
         self._lbl_pct.setVisible(True)
         self._progress_bar.setValue(2)
         self._lbl_pct.setText("2 %")
-        self._lbl_status_badge.setText("SIMULATION" if dry_run else "EN COURS")
+        self._lbl_status_badge.setText(t("status_badge_sim") if dry_run else t("status_badge_running"))
         self._lbl_status_msg.setText("Préparation de l'opération...")
         self._btn_cancel.setVisible(True)
 
@@ -574,8 +623,8 @@ class BootForgeMainWindow(QMainWindow):
     def _cancel_job(self) -> None:
         self._task_ctrl.cancel()
         self.append_log("warn", "Annulation demandée par l'utilisateur.")
-        self._lbl_status_badge.setText("ANNULÉ")
-        self._lbl_status_msg.setText("Opération annulée.")
+        self._lbl_status_badge.setText(t("status_badge_cancelled"))
+        self._lbl_status_msg.setText(t("status_badge_cancelled"))
 
     def _handle_telemetry(self, ev: Dict[str, Any]) -> None:
         etype = ev.get("type")
@@ -597,8 +646,8 @@ class BootForgeMainWindow(QMainWindow):
             msg = str(ev.get("message") or "Erreur")
             self.append_log("error", msg)
             self._lbl_status_msg.setText(msg)
-            self._lbl_status_badge.setText("ERREUR")
-            self.show_toast(msg)
+            self._lbl_status_badge.setText(t("status_badge_error"))
+            self.show_toast(msg, level="error")
         elif etype == "benchmark_result":
             mbps = float(ev.get("read_mbps") or 0.0)
             self._view_toolbox.set_benchmark_result(mbps)
@@ -610,11 +659,11 @@ class BootForgeMainWindow(QMainWindow):
         if ok:
             self._progress_bar.setValue(100)
             self._lbl_pct.setText("100 %")
-            self._lbl_status_badge.setText("TERMINÉ")
-            self.show_toast("Opération terminée avec succès !")
+            self._lbl_status_badge.setText(t("status_badge_done"))
+            self.show_toast("Opération terminée avec succès !", level="success")
         else:
-            self._lbl_status_badge.setText("ÉCHEC")
-            self.show_toast(f"Échec de l'opération : {err_msg or f'Code {exit_code}'}")
+            self._lbl_status_badge.setText(t("status_badge_error"))
+            self.show_toast(f"Échec de l'opération : {err_msg or f'Code {exit_code}'}", level="error")
         self.refresh_devices()
 
     def _handle_busy_changed(self, busy: bool) -> None:
@@ -632,21 +681,60 @@ class BootForgeMainWindow(QMainWindow):
         line = f"[{ts}] [{level.upper():7s}] {message}"
         self._txt_console.appendPlainText(line)
         self._log_count += 1
-        self._btn_log_count.setText(f"Journal ({self._log_count})")
+        self._btn_log_count.setText(t("bar_journal_btn", count=self._log_count))
 
     def _copy_logs(self) -> None:
         QApplication.clipboard().setText(self._txt_console.toPlainText())
-        self.show_toast("Journal copié.")
+        self.show_toast("Journal copié.", level="success")
 
     def _clear_logs(self) -> None:
         self._txt_console.clear()
         self._log_count = 0
-        self._btn_log_count.setText("Journal (0)")
+        self._btn_log_count.setText(t("bar_journal_btn", count=0))
 
-    def show_toast(self, message: str) -> None:
+    def _install_shortcuts(self) -> None:
+        bindings = [
+            ("Ctrl+R", self.refresh_devices),
+            ("Ctrl+L", lambda: self._btn_toggle_console.setChecked(not self._btn_toggle_console.isChecked())),
+            ("Ctrl+O", self._open_iso_shortcut),
+            ("Ctrl+Shift+M", lambda: self.set_simple_mode(not self._simple_mode)),
+            ("Ctrl+U", self._open_updates),
+            ("Ctrl+1", lambda: self._switch_tab(0)),
+            ("Ctrl+2", lambda: self._switch_tab(1)),
+            ("Ctrl+3", lambda: self._switch_tab(2)),
+            ("Ctrl+4", lambda: self._switch_tab(3)),
+        ]
+        for seq, fn in bindings:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.activated.connect(fn)
+
+    def _open_iso_shortcut(self) -> None:
+        self._switch_tab(0)
+        self._view_direct._browse_iso()
+
+    def refresh_deps(self) -> None:
+        def _ok(deps: Dict[str, Any]) -> None:
+            self._deps = deps
+
+        def _err(msg: str) -> None:
+            self.append_log("error", f"Erreur vérification outils : {msg}")
+
+        self._async_helper.run_fn(check_system_dependencies, _ok, _err)
+
+    def show_toast(self, message: str, level: str = "info") -> None:
+        colors = {
+            "success": "#059669",
+            "warn": "#D97706",
+            "error": "#DC2626",
+            "info": "#2563EB",
+        }
+        bg_hex = colors.get(level, "#2563EB")
+        self._toast_banner.setStyleSheet(
+            f"background-color: {bg_hex}; color: #FFFFFF; border: none; border-radius: 6px;"
+        )
         self._lbl_toast_msg.setText(message)
         self._toast_banner.setVisible(True)
-        QTimer.singleShot(4500, lambda: self._toast_banner.setVisible(False))
+        self._toast_timer.start(4500)
 
     def _jump_to_direct_with_iso(self, path: str) -> None:
         self._view_direct.load_iso_external(path)
@@ -657,7 +745,7 @@ class BootForgeMainWindow(QMainWindow):
         self._switch_tab(1)
 
     def _open_preflight(self) -> None:
-        dlg = PreflightDialog(deps=None, on_refresh=self.refresh_devices, parent=self)
+        dlg = PreflightDialog(deps=self._deps, on_refresh=self.refresh_deps, parent=self)
         dlg.exec()
 
     def _schedule_startup_update_check(self) -> None:
@@ -665,7 +753,9 @@ class BootForgeMainWindow(QMainWindow):
             self._latest_update_result = res
             skipped = load_win_prefs().get("skipped_version", "")
             if res.status == "available" and res.verified and res.latest_version != skipped:
-                self.show_toast(t("update_status_available", ver=res.latest_version, asset=res.asset_name))
+                self._btn_update_pill.setText(t("update_badge_ready", ver=res.latest_version))
+                self._btn_update_pill.setVisible(True)
+                self.show_toast(t("update_status_available", ver=res.latest_version, asset=res.asset_name), level="success")
 
         self._async_helper.run_fn(check_for_update, _on_res, lambda _err: None)
 
@@ -683,6 +773,19 @@ class BootForgeMainWindow(QMainWindow):
         dlg.exec()
 
     def closeEvent(self, event: Any) -> None:
+        if not self._allow_close_now and self._task_ctrl.is_busy():
+            ans = QMessageBox.warning(
+                self,
+                t("close_guard_title"),
+                t("close_guard_body"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self._task_ctrl.cancel()
+            self._allow_close_now = True
         self._async_helper.wait_all(25000)
         super().closeEvent(event)
 

@@ -15,6 +15,7 @@ import lzma
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,7 @@ from engine.iso_inspector import compute_hashes, inspect_image
 from engine.net_security import GITHUB_ALLOWED_HOSTS, download_https_atomic
 from engine.unattend_builder import build_autounattend_xml
 from engine.ventoy_manager import (
+    SAFE_SCRIPT_NAME_RE,
     build_ventoy_json,
     create_persistence_dat_image,
     download_and_extract_ventoy,
@@ -53,10 +55,27 @@ from engine.ventoy_manager import (
 
 
 _EVENT_LOG_FP = None
+_ACTIVE_SUBPROC: Optional[subprocess.Popen[str]] = None
+
+
+def _forward_sigterm(_signum: int, _frame: Any) -> None:
+    proc = _ACTIVE_SUBPROC
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    raise SystemExit(143)
 
 
 def set_event_log_path(log_path: Optional[str]) -> None:
     global _EVENT_LOG_FP
+    if _EVENT_LOG_FP is not None:
+        try:
+            _EVENT_LOG_FP.close()
+        except OSError:
+            pass
+        _EVENT_LOG_FP = None
     if log_path:
         Path(log_path).parent.mkdir(parents=True, exist_ok=True)
         _EVENT_LOG_FP = open(log_path, "a", encoding="utf-8")
@@ -204,6 +223,7 @@ def _write_raw_stream_to_device(
     chunk_size = 4 * 1024 * 1024
 
     with open(image_path, "rb") as raw_fin:
+        stream_ctx: Any
         if lower_name.endswith(".gz"):
             stream_ctx = gzip.GzipFile(fileobj=raw_fin, mode="rb")
             compressed = True
@@ -313,15 +333,26 @@ def copy_with_progress(src: Path, dst: Path, base_pct: float, span_pct: float, l
         os.fsync(fout.fileno())
 
 
-def copy_tree_with_progress(src_dir: Path, dst_dir: Path, base_pct: float, span_pct: float) -> None:
+def copy_tree_with_progress(
+    src_dir: Path,
+    dst_dir: Path,
+    base_pct: float,
+    span_pct: float,
+    exclude_path: Optional[Path] = None,
+) -> None:
     """Copy extracted ISO file tree cleanly with byte-accurate progress telemetry."""
     all_files: List[tuple[Path, Path, int]] = []
     total_bytes = 0
-    for root, dirs, files in os.walk(src_dir):
+    for root, dirs, files in os.walk(src_dir, followlinks=False):
+        dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
         rel_root = Path(root).relative_to(src_dir)
         (dst_dir / rel_root).mkdir(parents=True, exist_ok=True)
         for fname in files:
             sfile = Path(root) / fname
+            if sfile.is_symlink() or not sfile.is_file():
+                continue
+            if exclude_path is not None and sfile == exclude_path:
+                continue
             dfile = dst_dir / rel_root / fname
             fsize = sfile.stat().st_size
             all_files.append((sfile, dfile, fsize))
@@ -332,7 +363,7 @@ def copy_tree_with_progress(src_dir: Path, dst_dir: Path, base_pct: float, span_
     last_emit = t0
     chunk_size = 2 * 1024 * 1024
 
-    for sfile, dfile, fsize in all_files:
+    for sfile, dfile, _fsize in all_files:
         with open(sfile, "rb") as fin, open(dfile, "wb") as fout:
             while True:
                 buf = fin.read(chunk_size)
@@ -341,7 +372,7 @@ def copy_tree_with_progress(src_dir: Path, dst_dir: Path, base_pct: float, span_
                 fout.write(buf)
                 copied_bytes += len(buf)
                 now = time.monotonic()
-                if now - last_emit >= 0.25:
+                if now - last_emit >= 0.2 or copied_bytes == total_bytes:
                     elapsed = max(now - t0, 0.001)
                     speed = copied_bytes / elapsed
                     pct = base_pct + (copied_bytes / max(total_bytes, 1)) * span_pct
@@ -532,22 +563,8 @@ def execute_flash_direct(job: Dict[str, Any], dry_run: bool = False) -> None:
                 )
 
         if split_wim:
-            # Copy everything except install.wim, then wimlib-imagex split
-            all_files: List[tuple[Path, Path, int]] = []
-            for root, _, files in os.walk(iso_root):
-                rel = Path(root).relative_to(iso_root)
-                (usb_root / rel).mkdir(parents=True, exist_ok=True)
-                for fn in files:
-                    sf = Path(root) / fn
-                    if sf == install_wim:
-                        continue
-                    all_files.append((sf, usb_root / rel / fn, sf.stat().st_size))
-            total_b = sum(x[2] for x in all_files)
-            done_b = 0
-            for sf, df, sz in all_files:
-                shutil.copy2(sf, df)
-                done_b += sz
-                emit_progress(25 + (done_b / max(total_b, 1)) * 35, "copying", f"Copie {sf.name}...")
+            # Copy everything except install.wim with chunked streaming & live speed telemetry
+            copy_tree_with_progress(iso_root, usb_root, 25.0, 35.0, exclude_path=install_wim)
             emit_progress(62, "wimsplit", "Découpe de install.wim vers install.swm (3.8 Go max)...")
             (usb_root / wim_rel_dir).mkdir(parents=True, exist_ok=True)
             run_cmd(["wimlib-imagex", "split", str(install_wim), str(usb_root / wim_rel_dir / "install.swm"), "3800"])
@@ -685,9 +702,12 @@ def execute_ventoy_operation(job: Dict[str, Any], dry_run: bool = False) -> None
             sdir = vdir / "scripts"
             sdir.mkdir(parents=True, exist_ok=True)
             for prof in unattend_profiles:
-                fname = os.path.basename(str(prof.get("filename") or "win_unattend.xml"))
+                raw_fn = os.path.basename(str(prof.get("filename") or "win_unattend.xml"))
+                fname = re.sub(r"[^A-Za-z0-9._-]", "_", raw_fn).lstrip(".") or "win_unattend.xml"
                 if not fname.endswith(".xml"):
                     fname += ".xml"
+                if not SAFE_SCRIPT_NAME_RE.match(fname):
+                    fname = "win_unattend.xml"
                 xml_str = build_autounattend_xml(prof.get("options") or {})
                 (sdir / fname).write_text(xml_str, encoding="utf-8")
                 emit_log("info", f"Profil XML créé : /ventoy/scripts/{fname}")
@@ -697,9 +717,12 @@ def execute_ventoy_operation(job: Dict[str, Any], dry_run: bool = False) -> None
             pdir = vdir / "persistence"
             pdir.mkdir(parents=True, exist_ok=True)
             for idx, pitem in enumerate(new_persistences, start=1):
-                fname = os.path.basename(str(pitem.get("filename") or f"persist_{idx}.dat"))
+                raw_fn = os.path.basename(str(pitem.get("filename") or f"persist_{idx}.dat"))
+                fname = re.sub(r"[^A-Za-z0-9._-]", "_", raw_fn).lstrip(".") or f"persist_{idx}.dat"
                 if not fname.endswith(".dat"):
                     fname += ".dat"
+                if not SAFE_SCRIPT_NAME_RE.match(fname):
+                    fname = f"persist_{idx}.dat"
                 size_mb = int(pitem.get("size_mb") or 2048)
                 plabel = str(pitem.get("label") or "casper-rw")
                 with_conf = bool(pitem.get("with_persistence_conf", plabel == "persistence"))
@@ -718,9 +741,14 @@ def execute_ventoy_operation(job: Dict[str, Any], dry_run: bool = False) -> None
         tmp_vj.write_text(vjson_txt, encoding="utf-8")
         os.replace(tmp_vj, vdir / "ventoy.json")
 
-        # 5. Copy new ISOs onto the Ventoy partition
+        # 5. Copy new ISOs onto the Ventoy partition (pre-check available space)
         if add_isos:
             total_iso_bytes = sum(os.path.getsize(os.path.realpath(p)) for p in add_isos if os.path.isfile(p))
+            free_bytes = shutil.disk_usage(vroot).free
+            if total_iso_bytes > free_bytes:
+                raise OSError(
+                    f"Espace insuffisant sur la partition Ventoy ({total_iso_bytes // (1024**2)} Mo requis, {free_bytes // (1024**2)} Mo libres)."
+                )
             span = 50.0
             cursor_pct = 47.0
             for raw_p in add_isos:
@@ -776,6 +804,7 @@ def execute_toolbox_operation(job: Dict[str, Any], dry_run: bool = False) -> Non
         emit_progress(100, "done", "Clé USB réinitialisée à 100 % de sa capacité d'usine.")
 
     elif action == "usb_badblocks":
+        global _ACTIVE_SUBPROC
         destructive = bool(job.get("destructive", False))
         unmount_device_partitions(device_path)
         emit_progress(5, "badblocks", f"Analyse de surface {'écriture/lecture' if destructive else 'lecture seule'} sur {device_path}...")
@@ -784,20 +813,24 @@ def execute_toolbox_operation(job: Dict[str, Any], dry_run: bool = False) -> Non
             cmd.append("-w")
         cmd.append(device_path)
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        _ACTIVE_SUBPROC = proc
         bad_count = 0
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            clean = line.strip()
-            if clean:
-                emit_log("badblocks", clean)
-                m = re.search(r"(\d+\.\d+)%\s+done", clean)
-                if m:
-                    emit_progress(float(m.group(1)), "badblocks", clean)
-                if "bad blocks found" in clean.lower():
-                    m2 = re.search(r"(\d+)\s+bad blocks", clean.lower())
-                    if m2:
-                        bad_count = int(m2.group(1))
-        rc = proc.wait()
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                clean = line.strip()
+                if clean:
+                    emit_log("badblocks", clean)
+                    m = re.search(r"(\d+\.\d+)%\s+done", clean)
+                    if m:
+                        emit_progress(float(m.group(1)), "badblocks", clean)
+                    if "bad blocks found" in clean.lower():
+                        m2 = re.search(r"(\d+)\s+bad blocks", clean.lower())
+                        if m2:
+                            bad_count = int(m2.group(1))
+            rc = proc.wait()
+        finally:
+            _ACTIVE_SUBPROC = None
         if rc != 0:
             raise RuntimeError(f"badblocks a quitté avec le code {rc}")
         emit("badblocks_result", bad_blocks=bad_count)
@@ -817,33 +850,41 @@ def execute_toolbox_operation(job: Dict[str, Any], dry_run: bool = False) -> Non
         t0 = time.monotonic()
         last_emit = t0
         chunk_size = 4 * 1024 * 1024
-        with open(device_path, "rb") as fin, open(output_path, "wb") as raw_fout:
-            fout_gz = gzip.GzipFile(fileobj=raw_fout, mode="wb", compresslevel=4) if compress else None
-            target_out: Any = fout_gz if fout_gz is not None else raw_fout
-            try:
-                while True:
-                    buf = fin.read(chunk_size)
-                    if not buf:
-                        break
-                    target_out.write(buf)
-                    copied += len(buf)
-                    now = time.monotonic()
-                    if now - last_emit >= 0.3:
-                        elapsed = max(now - t0, 0.001)
-                        speed = copied / elapsed
-                        pct = (copied / max(total, 1)) * 100.0
-                        emit_progress(
-                            pct,
-                            "backup",
-                            f"Sauvegarde : {copied / (1024**3):.2f} / {total / (1024**3):.2f} Go ({speed / (1024**2):.1f} Mo/s)",
-                            speed_bps=speed,
-                        )
-                        last_emit = now
-            finally:
-                if fout_gz is not None:
-                    fout_gz.close()
-            raw_fout.flush()
-            os.fsync(raw_fout.fileno())
+        out_p = Path(output_path)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        tmp_p = out_p.parent / f".{out_p.name}.part"
+        try:
+            with open(device_path, "rb") as fin, open(tmp_p, "wb") as raw_fout:
+                fout_gz = gzip.GzipFile(fileobj=raw_fout, mode="wb", compresslevel=4) if compress else None
+                target_out: Any = fout_gz if fout_gz is not None else raw_fout
+                try:
+                    while True:
+                        buf = fin.read(chunk_size)
+                        if not buf:
+                            break
+                        target_out.write(buf)
+                        copied += len(buf)
+                        now = time.monotonic()
+                        if now - last_emit >= 0.25 or copied >= total:
+                            elapsed = max(now - t0, 0.001)
+                            speed = copied / elapsed
+                            pct = (copied / max(total, 1)) * 100.0
+                            emit_progress(
+                                pct,
+                                "backup",
+                                f"Sauvegarde : {copied / (1024**3):.2f} / {total / (1024**3):.2f} Go ({speed / (1024**2):.1f} Mo/s)",
+                                speed_bps=speed,
+                            )
+                            last_emit = now
+                finally:
+                    if fout_gz is not None:
+                        fout_gz.close()
+                raw_fout.flush()
+                os.fsync(raw_fout.fileno())
+            os.replace(tmp_p, out_p)
+        except BaseException:
+            tmp_p.unlink(missing_ok=True)
+            raise
         emit_progress(100, "done", f"Sauvegarde image créée : {output_path}")
 
     elif action == "usb_restore_img":
@@ -871,13 +912,24 @@ def execute_toolbox_operation(job: Dict[str, Any], dry_run: bool = False) -> Non
         sample_bytes = min(256 * 1024 * 1024, dev_info.size_bytes)
         read_bytes = 0
         t0 = time.monotonic()
+        last_emit = t0
         with open(device_path, "rb") as fin:
             while read_bytes < sample_bytes:
                 buf = fin.read(4 * 1024 * 1024)
                 if not buf:
                     break
                 read_bytes += len(buf)
-                emit_progress(10 + (read_bytes / sample_bytes) * 85, "benchmark", "Lecture de l'échantillon 256 Mo...")
+                now = time.monotonic()
+                if now - last_emit >= 0.15 or read_bytes >= sample_bytes:
+                    elapsed = max(now - t0, 0.001)
+                    speed = read_bytes / elapsed
+                    emit_progress(
+                        10 + (read_bytes / max(sample_bytes, 1)) * 85,
+                        "benchmark",
+                        f"Lecture : {read_bytes // (1024**2)} / {sample_bytes // (1024**2)} Mo ({speed / (1024**2):.1f} Mo/s)",
+                        speed_bps=speed,
+                    )
+                    last_emit = now
         elapsed = max(time.monotonic() - t0, 0.001)
         mbps = (read_bytes / (1024 * 1024)) / elapsed
         emit("benchmark_result", read_mbps=round(mbps, 2), sampled_mb=round(read_bytes / (1024 * 1024), 1))
@@ -941,6 +993,11 @@ def execute_job_file(job_path: str, dry_run: bool = False) -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    if hasattr(signal, "SIGTERM"):
+        try:
+            signal.signal(signal.SIGTERM, _forward_sigterm)
+        except (ValueError, OSError):
+            pass
     parser = argparse.ArgumentParser(description="BootForge System Engine")
     sub = parser.add_subparsers(dest="cmd")
 

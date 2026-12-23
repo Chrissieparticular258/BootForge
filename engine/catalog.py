@@ -8,8 +8,10 @@ from typing import Any, Dict, List
 OFFICIAL_CATALOG: List[Dict[str, str]] = [
     {
         "id": "ubuntu-2404",
-        "name": "Ubuntu Desktop 24.04.2 LTS",
+        "name": "Ubuntu Desktop",
         "version": "24.04.2 LTS",
+        "icon_key": "ubuntu",
+        "accent": "#E95420",
         "category": "Linux Desktop",
         "category_en": "Linux Desktop",
         "simple_category": "Systèmes courants",
@@ -26,8 +28,10 @@ OFFICIAL_CATALOG: List[Dict[str, str]] = [
     },
     {
         "id": "mint-cinnamon",
-        "name": "Linux Mint 22.1 Cinnamon",
+        "name": "Linux Mint Cinnamon",
         "version": "22.1 Xia",
+        "icon_key": "mint",
+        "accent": "#69B53F",
         "category": "Linux Desktop",
         "category_en": "Linux Desktop",
         "simple_category": "Systèmes courants",
@@ -44,8 +48,10 @@ OFFICIAL_CATALOG: List[Dict[str, str]] = [
     },
     {
         "id": "debian-live",
-        "name": "Debian 12 Live GNOME",
+        "name": "Debian Live GNOME",
         "version": "12.9 Bookworm",
+        "icon_key": "debian",
+        "accent": "#D70A53",
         "category": "Linux Desktop",
         "category_en": "Linux Desktop",
         "simple_category": "Systèmes courants",
@@ -64,6 +70,8 @@ OFFICIAL_CATALOG: List[Dict[str, str]] = [
         "id": "systemrescue",
         "name": "SystemRescue",
         "version": "11.03",
+        "icon_key": "rescue",
+        "accent": "#0EA5E9",
         "category": "Secours & Disque",
         "category_en": "Rescue & Recovery",
         "simple_category": "Dépannage",
@@ -82,6 +90,8 @@ OFFICIAL_CATALOG: List[Dict[str, str]] = [
         "id": "gparted-live",
         "name": "GParted Live",
         "version": "1.7.0-1",
+        "icon_key": "gparted",
+        "accent": "#F59E0B",
         "category": "Secours & Disque",
         "category_en": "Rescue & Recovery",
         "simple_category": "Dépannage",
@@ -100,6 +110,8 @@ OFFICIAL_CATALOG: List[Dict[str, str]] = [
         "id": "kali-live",
         "name": "Kali Linux Live",
         "version": "2026.x Rolling",
+        "icon_key": "kali",
+        "accent": "#3B82F6",
         "category": "Sécurité & Pentest",
         "category_en": "Security & Pentest",
         "simple_category": "Sécurité",
@@ -128,12 +140,51 @@ def get_localized_catalog(lang: str = "fr") -> List[Dict[str, str]]:
             entry["simple_category"] = item.get("simple_category_en", item["simple_category"])
             entry["description"] = item.get("description_en", item["description"])
             entry["simple_description"] = item.get("simple_description_en", item["simple_description"])
+            entry["size_hint"] = entry["size_hint"].replace(" Go", " GB").replace(" Mo", " MB")
         result.append(entry)
     return result
 
 
+def catalog_item_filename(item: Dict[str, str]) -> str:
+    """Return the safe local filename expected for a catalog entry."""
+    import os
+    import re
+    import urllib.parse
+
+    parsed = urllib.parse.urlparse(str(item.get("url") or ""))
+    raw_name = os.path.basename(parsed.path) or f"{item.get('id', 'image')}.iso"
+    return re.sub(r"[^A-Za-z0-9._-]", "_", raw_name).lstrip(".") or f"{item.get('id', 'image')}.iso"
+
+
+def find_downloaded_catalog_path(item: Dict[str, str], dest_dir: str) -> str:
+    """Return path if the catalog ISO already exists locally (non-empty) in dest_dir."""
+    if not dest_dir:
+        return ""
+    candidate = Path(dest_dir) / catalog_item_filename(item)
+    try:
+        if candidate.is_file() and candidate.stat().st_size > 1024:
+            return str(candidate)
+    except OSError:
+        pass
+    return ""
+
+
 def default_downloads_dir() -> Path:
-    for candidate in (Path.home() / "Téléchargements", Path.home() / "Downloads", Path.home()):
+    import os
+
+    xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "user-dirs.dirs"
+    if xdg_cfg.is_file():
+        try:
+            for line in xdg_cfg.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = line.strip()
+                if line.startswith("XDG_DOWNLOAD_DIR="):
+                    raw_val = line.split("=", 1)[1].strip().strip('"')
+                    resolved = Path(raw_val.replace("$HOME", str(Path.home())))
+                    if resolved.is_dir():
+                        return resolved
+        except OSError:
+            pass
+    for candidate in (Path.home() / "Downloads", Path.home() / "Téléchargements", Path.home()):
         if candidate.is_dir():
             return candidate
     return Path.home()

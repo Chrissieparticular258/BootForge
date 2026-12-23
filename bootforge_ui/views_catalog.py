@@ -14,10 +14,20 @@ gi.require_version("Gio", "2.0")
 
 from gi.repository import Adw, Gio, Gtk, Pango
 
-from bootforge_ui.backend import OFFICIAL_CATALOG, ActiveProcessController, default_downloads_dir
-from engine.catalog import get_localized_catalog
+from bootforge_ui.backend import ActiveProcessController, default_downloads_dir
+from engine.catalog import find_downloaded_catalog_path, get_localized_catalog
 from engine.i18n import get_current_language, t
-from bootforge_ui.theme import esc, make_icon_button
+from bootforge_ui.theme import esc, make_icon_button, set_button_text
+
+
+_OS_MONOGRAM = {
+    "ubuntu": "Ub",
+    "mint": "Lm",
+    "debian": "Db",
+    "rescue": "Sr",
+    "gparted": "Gp",
+    "kali": "Kl",
+}
 
 
 class CatalogView(Gtk.ScrolledWindow):
@@ -47,20 +57,21 @@ class CatalogView(Gtk.ScrolledWindow):
         self._simple_mode = True
         self._dest_dir = str(default_downloads_dir())
         self._active_category_idx = 0
+        self._search_query = ""
         self._downloaded_paths: Dict[str, str] = {}
         self._dl_buttons: List[Gtk.Button] = []
         self._cat_buttons: List[Gtk.ToggleButton] = []
 
         self._clamp = Adw.Clamp(
-            maximum_size=860,
-            margin_top=14,
+            maximum_size=900,
+            margin_top=16,
             margin_bottom=18,
-            margin_start=16,
-            margin_end=16,
+            margin_start=18,
+            margin_end=18,
         )
         root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
 
-        top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
 
         self._linked = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self._linked.add_css_class("linked")
@@ -73,32 +84,55 @@ class CatalogView(Gtk.ScrolledWindow):
         self._dest_lbl = Gtk.Label(label=t("catalog_folder_lbl", path=self._dest_dir))
         self._dest_lbl.add_css_class("caption")
         self._dest_lbl.add_css_class("dim-label")
-        self._dest_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        self._dest_lbl.set_max_width_chars(36)
+        self._dest_lbl.set_ellipsize(Pango.EllipsizeMode.START)
+        self._dest_lbl.set_max_width_chars(30)
         top_bar.append(self._dest_lbl)
 
-        folder_btn = make_icon_button(t("catalog_folder_btn"), "folder-open-symbolic")
-        folder_btn.connect("clicked", self._pick_dest_folder)
-        top_bar.append(folder_btn)
+        self._btn_open_dir = Gtk.Button(icon_name="folder-symbolic", tooltip_text=t("catalog_open_folder"))
+        self._btn_open_dir.connect("clicked", self._open_dest_folder)
+        top_bar.append(self._btn_open_dir)
+
+        self._folder_btn = make_icon_button(t("catalog_folder_btn"), "folder-open-symbolic")
+        self._folder_btn.connect("clicked", self._pick_dest_folder)
+        top_bar.append(self._folder_btn)
 
         root_box.append(top_bar)
+
+        self._search_entry = Gtk.SearchEntry()
+        self._search_entry.set_placeholder_text(t("catalog_search_ph"))
+        self._search_entry.connect("search-changed", self._on_search_changed)
+        root_box.append(self._search_entry)
 
         self._group = Adw.PreferencesGroup()
         root_box.append(self._group)
 
         self._clamp.set_child(root_box)
         self.set_child(self._clamp)
+        self._scan_existing_downloads()
         self.set_simple_mode(True)
+
+    def _scan_existing_downloads(self) -> None:
+        for item in get_localized_catalog(get_current_language()):
+            found = find_downloaded_catalog_path(item, self._dest_dir)
+            if found:
+                self._downloaded_paths[item["id"]] = found
+
+    def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
+        self._search_query = entry.get_text().strip().lower()
+        self._rebuild_rows()
 
     def apply_language(self) -> None:
         """Update localized text and reload catalog items."""
         self._dest_lbl.set_label(t("catalog_folder_lbl", path=self._dest_dir))
+        set_button_text(self._folder_btn, t("catalog_folder_btn"))
+        self._btn_open_dir.set_tooltip_text(t("catalog_open_folder"))
+        self._search_entry.set_placeholder_text(t("catalog_search_ph"))
         self._rebuild_category_buttons()
         self._rebuild_rows()
 
     def set_simple_mode(self, simple: bool) -> None:
         self._simple_mode = simple
-        self._clamp.set_maximum_size(860 if simple else 1100)
+        self._clamp.set_maximum_size(900 if simple else 1120)
         self._active_category_idx = 0
         self._rebuild_category_buttons()
         self._rebuild_rows()
@@ -141,8 +175,14 @@ class CatalogView(Gtk.ScrolledWindow):
             self._active_category_idx = index
             self._rebuild_rows()
 
+    def _open_dest_folder(self, *_args: Any) -> None:
+        try:
+            Gio.AppInfo.launch_default_for_uri(Path(self._dest_dir).as_uri(), None)
+        except Exception as exc:
+            self._on_toast(str(exc))
+
     def _pick_dest_folder(self, *_args: Any) -> None:
-        dlg = Gtk.FileDialog(title="Choisir le dossier d’enregistrement")
+        dlg = Gtk.FileDialog(title=t("catalog_dest_folder"))
         win = self.get_root()
         assert isinstance(win, Gtk.Window)
 
@@ -151,7 +191,10 @@ class CatalogView(Gtk.ScrolledWindow):
                 f = source.select_folder_finish(res)
                 if f and f.get_path():
                     self._dest_dir = f.get_path() or self._dest_dir
-                    self._dest_lbl.set_label(f"Dossier : {self._dest_dir}")
+                    self._dest_lbl.set_label(t("catalog_folder_lbl", path=self._dest_dir))
+                    self._downloaded_paths.clear()
+                    self._scan_existing_downloads()
+                    self._rebuild_rows()
             except Exception:
                 pass
 
@@ -161,7 +204,7 @@ class CatalogView(Gtk.ScrolledWindow):
         try:
             Gio.AppInfo.launch_default_for_uri(uri, None)
         except Exception as exc:
-            self._on_toast(f"Impossible d’ouvrir le lien : {exc}")
+            self._on_toast(str(exc))
 
     def _rebuild_rows(self) -> None:
         parent = self._group.get_parent()
@@ -183,21 +226,39 @@ class CatalogView(Gtk.ScrolledWindow):
         items = [
             it
             for it in all_catalog
-            if self._active_category_idx == 0 or it.get(cat_key) == target_cat
+            if (self._active_category_idx == 0 or it.get(cat_key) == target_cat)
+            and (
+                not self._search_query
+                or self._search_query in f"{it['name']} {it['version']} {it['description']} {it['category']}".lower()
+            )
         ]
+
+        if not items:
+            empty = Adw.StatusPage(
+                icon_name="system-search-symbolic",
+                title=t("catalog_empty_search"),
+            )
+            empty.add_css_class("compact")
+            self._group.add(empty)
+            parent.append(self._group)
+            return
 
         for item in items:
             if self._simple_mode:
-                row_title = item["name"]
-                row_sub = f"{item['simple_description']} ({item['size_hint']})"
+                row_title = f"{item['name']} {item['version']}" if item["version"] not in item["name"] else item["name"]
+                row_sub = f"{item['simple_description']} · {item['size_hint']}"
             else:
                 row_title = f"{item['name']} · {item['version']}"
-                row_sub = f"{item['description']} ({item['architecture']} · {item['size_hint']} · Persistance : {item['persistence_hint']})"
+                row_sub = f"{item['description']} ({item['architecture']} · {item['size_hint']} · {item['persistence_hint']})"
 
             row = Adw.ActionRow(use_markup=False, title=row_title, subtitle=row_sub)
-            row.set_icon_name(
-                "security-high-symbolic" if item["category"] in ("Sécurité & Pentest", "Security & Pentest") else "applications-system-symbolic"
-            )
+
+            icon_key = item.get("icon_key", "default")
+            badge_ic = Gtk.Label(label=_OS_MONOGRAM.get(icon_key, "OS"))
+            badge_ic.add_css_class("bf-os-badge")
+            badge_ic.add_css_class(f"bf-os-{icon_key}" if icon_key in _OS_MONOGRAM else "bf-os-default")
+            badge_ic.set_valign(Gtk.Align.CENTER)
+            row.add_prefix(badge_ic)
 
             if not self._simple_mode:
                 badge = Gtk.Label(label=item["category"])
@@ -213,6 +274,12 @@ class CatalogView(Gtk.ScrolledWindow):
 
             saved_path = self._downloaded_paths.get(item["id"])
             if saved_path and os.path.isfile(saved_path):
+                dl_pill = Gtk.Label(label=t("catalog_downloaded_badge"))
+                dl_pill.add_css_class("bf-status-pill")
+                dl_pill.add_css_class("bf-pill-ok")
+                dl_pill.set_valign(Gtk.Align.CENTER)
+                row.add_suffix(dl_pill)
+
                 btn_use = Gtk.Button(label=t("catalog_btn_use_simple") if self._simple_mode else t("catalog_btn_use_adv"))
                 btn_use.set_valign(Gtk.Align.CENTER)
                 btn_use.connect("clicked", lambda _b, p=saved_path: self._on_use_in_direct(p))
@@ -245,7 +312,7 @@ class CatalogView(Gtk.ScrolledWindow):
 
     def _start_download(self, item: Dict[str, str]) -> None:
         if self._proc.is_busy():
-            self._on_toast("Une opération est déjà en cours.")
+            self._on_toast(t("app_job_busy"))
             return
 
         self._on_log("info", f"Téléchargement officiel : {item['url']}")
@@ -258,8 +325,8 @@ class CatalogView(Gtk.ScrolledWindow):
             if ok:
                 self._downloaded_paths[item["id"]] = path_or_err
                 self._rebuild_rows()
-                self._on_toast(f"{item['name']} téléchargé : {Path(path_or_err).name}")
+                self._on_toast(f"{item['name']} : {Path(path_or_err).name}")
             else:
-                self._on_toast(f"Échec du téléchargement : {path_or_err}")
+                self._on_toast(path_or_err)
 
         self._proc.run_catalog_download(item, self._dest_dir, self._on_telemetry, _done)

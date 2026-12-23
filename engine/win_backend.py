@@ -805,20 +805,38 @@ def execute_win_flash_direct(
 
         if split_wim:
             all_files: List[tuple[Path, Path, int]] = []
-            for root, _, files in os.walk(iso_root):
+            for root, dirs, files in os.walk(iso_root, followlinks=False):
+                dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
                 rel = Path(root).relative_to(iso_root)
                 (usb_root / rel).mkdir(parents=True, exist_ok=True)
                 for fn in files:
                     sf = Path(root) / fn
-                    if sf == install_wim:
+                    if sf.is_symlink() or not sf.is_file() or sf == install_wim:
                         continue
                     all_files.append((sf, usb_root / rel / fn, sf.stat().st_size))
             total_b = sum(x[2] for x in all_files)
             done_b = 0
-            for sf, df, sz in all_files:
-                shutil.copy2(sf, df)
-                done_b += sz
-                emit_progress(25 + (done_b / max(total_b, 1)) * 35, "copying", f"Copie {sf.name}...")
+            t0 = time.monotonic()
+            last_emit = t0
+            for sf, df, _sz in all_files:
+                with open(sf, "rb") as fin, open(df, "wb") as fout:
+                    while True:
+                        buf = fin.read(2 * 1024 * 1024)
+                        if not buf:
+                            break
+                        fout.write(buf)
+                        done_b += len(buf)
+                        now = time.monotonic()
+                        if now - last_emit >= 0.2 or done_b == total_b:
+                            elapsed = max(now - t0, 0.001)
+                            speed = done_b / elapsed
+                            emit_progress(
+                                25 + (done_b / max(total_b, 1)) * 35,
+                                "copying",
+                                f"Copie {sf.name} ({done_b / (1024**3):.2f} / {total_b / (1024**3):.2f} Go)",
+                                speed_bps=speed,
+                            )
+                            last_emit = now
 
             emit_progress(62, "wimsplit", "Découpe de install.wim vers install.swm (DISM 3800 Mo)...")
             (usb_root / wim_rel_dir).mkdir(parents=True, exist_ok=True)
@@ -962,7 +980,8 @@ def execute_win_ventoy(
         sdir = vdir / "scripts"
         sdir.mkdir(parents=True, exist_ok=True)
         for prof in unattend_profiles:
-            fname = os.path.basename(str(prof.get("filename") or "win_unattend.xml"))
+            raw_fn = os.path.basename(str(prof.get("filename") or "win_unattend.xml"))
+            fname = re.sub(r"[^A-Za-z0-9._-]", "_", raw_fn).lstrip(".") or "win_unattend.xml"
             if not fname.endswith(".xml"):
                 fname += ".xml"
             (sdir / fname).write_text(build_autounattend_xml(prof.get("options") or {}), encoding="utf-8")
@@ -975,6 +994,11 @@ def execute_win_ventoy(
 
     if add_isos:
         total_iso_bytes = sum(os.path.getsize(os.path.realpath(p)) for p in add_isos if os.path.isfile(p))
+        free_bytes = shutil.disk_usage(vroot).free
+        if total_iso_bytes > free_bytes:
+            raise OSError(
+                f"Espace insuffisant sur la partition Ventoy ({total_iso_bytes // (1024**2)} Mo requis, {free_bytes // (1024**2)} Mo libres)."
+            )
         span = 50.0
         cursor_pct = 47.0
         for raw_p in add_isos:
@@ -1021,13 +1045,24 @@ def execute_win_toolbox(
         sample_bytes = min(256 * 1024 * 1024, dev_info.size_bytes)
         read_bytes = 0
         t0 = time.monotonic()
+        last_emit = t0
         with open(dev_info.path, "rb") as fin:
             while read_bytes < sample_bytes:
                 buf = fin.read(4 * 1024 * 1024)
                 if not buf:
                     break
                 read_bytes += len(buf)
-                emit_progress(10 + (read_bytes / sample_bytes) * 85, "benchmark", "Lecture séquentielle 256 Mo...")
+                now = time.monotonic()
+                if now - last_emit >= 0.15 or read_bytes >= sample_bytes:
+                    elapsed = max(now - t0, 0.001)
+                    speed = read_bytes / elapsed
+                    emit_progress(
+                        10 + (read_bytes / max(sample_bytes, 1)) * 85,
+                        "benchmark",
+                        f"Lecture : {read_bytes // (1024**2)} / {sample_bytes // (1024**2)} Mo ({speed / (1024**2):.1f} Mo/s)",
+                        speed_bps=speed,
+                    )
+                    last_emit = now
         elapsed = max(time.monotonic() - t0, 0.001)
         mbps = (read_bytes / (1024 * 1024)) / elapsed
         emit("benchmark_result", read_mbps=round(mbps, 2), sampled_mb=round(read_bytes / (1024 * 1024), 1))
@@ -1105,26 +1140,41 @@ def execute_win_toolbox(
         t0 = time.monotonic()
         last_emit = t0
         chunk_size = 4 * 1024 * 1024
-        opener = (lambda p: gzip.open(p, "wb", compresslevel=4)) if compress else (lambda p: open(p, "wb"))
-        with open(dev_info.path, "rb") as fin, opener(output_path) as fout:
-            while True:
-                buf = fin.read(chunk_size)
-                if not buf:
-                    break
-                fout.write(buf)
-                copied += len(buf)
-                now = time.monotonic()
-                if now - last_emit >= 0.3:
-                    elapsed = max(now - t0, 0.001)
-                    speed = copied / elapsed
-                    pct = (copied / max(total, 1)) * 100.0
-                    emit_progress(
-                        pct,
-                        "backup",
-                        f"Sauvegarde : {copied / (1024**3):.2f} / {total / (1024**3):.2f} Go ({speed / (1024**2):.1f} Mo/s)",
-                        speed_bps=speed,
-                    )
-                    last_emit = now
+        out_p = Path(output_path)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        tmp_p = out_p.parent / f".{out_p.name}.part"
+        try:
+            with open(dev_info.path, "rb") as fin, open(tmp_p, "wb") as raw_fout:
+                fout_gz = gzip.GzipFile(fileobj=raw_fout, mode="wb", compresslevel=4) if compress else None
+                target_out: Any = fout_gz if fout_gz is not None else raw_fout
+                try:
+                    while True:
+                        buf = fin.read(chunk_size)
+                        if not buf:
+                            break
+                        target_out.write(buf)
+                        copied += len(buf)
+                        now = time.monotonic()
+                        if now - last_emit >= 0.25 or copied >= total:
+                            elapsed = max(now - t0, 0.001)
+                            speed = copied / elapsed
+                            pct = (copied / max(total, 1)) * 100.0
+                            emit_progress(
+                                pct,
+                                "backup",
+                                f"Sauvegarde : {copied / (1024**3):.2f} / {total / (1024**3):.2f} Go ({speed / (1024**2):.1f} Mo/s)",
+                                speed_bps=speed,
+                            )
+                            last_emit = now
+                finally:
+                    if fout_gz is not None:
+                        fout_gz.close()
+                raw_fout.flush()
+                os.fsync(raw_fout.fileno())
+            os.replace(tmp_p, out_p)
+        except BaseException:
+            tmp_p.unlink(missing_ok=True)
+            raise
         emit_progress(100, "done", f"Sauvegarde image créée : {output_path}")
 
     elif action == "usb_restore_img":

@@ -262,10 +262,12 @@ class ConfirmDestroyDialog(QDialog):
         b_lay.setContentsMargins(12, 12, 12, 12)
         b_lay.setSpacing(12)
 
-        lbl_icon = QLabel("⚠️")
-        f_ic = QFont()
-        f_ic.setPointSize(22)
-        lbl_icon.setFont(f_ic)
+        from bootforge_win.icons import make_vector_pixmap
+
+        lbl_icon = QLabel()
+        lbl_icon.setPixmap(make_vector_pixmap("warning", color="#F59E0B", size=28))
+        lbl_icon.setFixedSize(32, 32)
+        lbl_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         b_lay.addWidget(lbl_icon)
 
         intro = (

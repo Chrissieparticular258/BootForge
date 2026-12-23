@@ -20,7 +20,7 @@ def settings_file_path() -> Path:
         base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
-    return base / "BootForge" / "settings.json"
+    return base / "bootforge" / "settings.json"
 
 
 def load_win_prefs() -> Dict[str, Any]:
@@ -68,30 +68,35 @@ def format_speed(bps: float) -> str:
 
 
 def build_qss(dark: bool) -> str:
+    check_icon_url = (RESOURCE_ROOT / "assets" / "check_white.png").as_posix()
     if dark:
-        bg = "#1B1D24"
-        surface = "#23262F"
-        surface_alt = "#2B2F3B"
-        topbar = "#15171D"
-        border = "#343946"
-        fg = "#F1F3F7"
-        muted = "#9BA3B4"
-        input_bg = "#16181E"
-        console_bg = "#0E1015"
+        bg = "#14171F"
+        surface = "#1C202B"
+        surface_alt = "#252B39"
+        topbar = "#10131A"
+        border = "#2E3546"
+        fg = "#F1F5F9"
+        muted = "#94A3B8"
+        disabled_fg = "#5A657A"
+        input_bg = "#12151C"
+        console_bg = "#0D1117"
+        accent = "#3B82F6"
+        accent_hover = "#60A5FA"
+        accent_pressed = "#2563EB"
     else:
-        bg = "#F3F5F8"
+        bg = "#F1F5F9"
         surface = "#FFFFFF"
-        surface_alt = "#EAEEF4"
+        surface_alt = "#E8EEF5"
         topbar = "#FFFFFF"
-        border = "#D5DBE5"
-        fg = "#161922"
-        muted = "#5A6375"
+        border = "#CBD5E1"
+        fg = "#0F172A"
+        muted = "#475569"
+        disabled_fg = "#94A3B8"
         input_bg = "#F8FAFC"
-        console_bg = "#151821"
-
-    accent = "#D92654"
-    accent_hover = "#EA3564"
-    accent_pressed = "#B81E45"
+        console_bg = "#0D1117"
+        accent = "#2563EB"
+        accent_hover = "#3B82F6"
+        accent_pressed = "#1D4ED8"
 
     return f"""
     QMainWindow, QDialog {{
@@ -119,6 +124,10 @@ def build_qss(dark: bool) -> str:
         background-color: {surface};
         border-bottom: 1px solid {border};
     }}
+    QFrame#ActionFooter {{
+        background-color: {surface};
+        border-top: 1px solid {border};
+    }}
     QFrame#StatusBar {{
         background-color: {topbar};
         border-top: 1px solid {border};
@@ -130,12 +139,12 @@ def build_qss(dark: bool) -> str:
     QFrame#Card {{
         background-color: {surface};
         border: 1px solid {border};
-        border-radius: 10px;
+        border-radius: 11px;
     }}
     QFrame#DropZone {{
         background-color: {surface_alt};
         border: 1.5px dashed {accent};
-        border-radius: 10px;
+        border-radius: 12px;
     }}
     QLabel#GroupTitle {{
         font-size: 14px;
@@ -148,23 +157,46 @@ def build_qss(dark: bool) -> str:
     }}
     QLabel#MonoLabel {{
         font-family: "Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace;
+        font-size: 11.5px;
+    }}
+    QLabel#OsBadge {{
+        border-radius: 9px;
+        color: #FFFFFF;
+        font-weight: 800;
         font-size: 12px;
+        min-width: 34px;
+        min-height: 34px;
+        max-width: 34px;
+        max-height: 34px;
     }}
     QPushButton {{
         background-color: {surface_alt};
         border: 1px solid {border};
-        border-radius: 7px;
+        border-radius: 8px;
         padding: 6px 13px;
         font-weight: 600;
         color: {fg};
     }}
     QPushButton:hover {{
-        border-color: {muted};
+        border-color: {accent};
         background-color: {border};
     }}
     QPushButton:disabled {{
-        opacity: 0.45;
-        color: {muted};
+        background-color: {surface};
+        border-color: {border};
+        color: {disabled_fg};
+    }}
+    QPushButton#UpdatePill {{
+        background-color: rgba(16, 185, 129, 0.16);
+        border: 1px solid rgba(16, 185, 129, 0.42);
+        border-radius: 12px;
+        padding: 3px 10px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #10B981;
+    }}
+    QPushButton#UpdatePill:hover {{
+        background-color: rgba(16, 185, 129, 0.28);
     }}
     QPushButton#NavTab {{
         background-color: transparent;
@@ -179,32 +211,36 @@ def build_qss(dark: bool) -> str:
         color: {fg};
     }}
     QPushButton#NavTab:checked {{
-        background-color: {surface_alt};
-        border: 1px solid {border};
-        color: {fg};
+        background-color: rgba(59, 130, 246, 0.16);
+        border: 1px solid rgba(59, 130, 246, 0.45);
+        color: {accent if dark else accent_pressed};
     }}
-    QPushButton#ModeBtn {{
+    QPushButton#ModeBtnLeft {{
         background-color: {surface_alt};
         border: 1px solid {border};
+        border-top-left-radius: 8px;
+        border-bottom-left-radius: 8px;
+        border-top-right-radius: 0px;
+        border-bottom-right-radius: 0px;
         padding: 5px 12px;
         font-weight: 600;
         color: {muted};
     }}
-    QPushButton#ModeBtnLeft {{
-        border-top-left-radius: 7px;
-        border-bottom-left-radius: 7px;
-        border-top-right-radius: 0px;
-        border-bottom-right-radius: 0px;
-    }}
     QPushButton#ModeBtnRight {{
-        border-top-right-radius: 7px;
-        border-bottom-right-radius: 7px;
+        background-color: {surface_alt};
+        border: 1px solid {border};
+        border-top-right-radius: 8px;
+        border-bottom-right-radius: 8px;
         border-top-left-radius: 0px;
         border-bottom-left-radius: 0px;
         border-left: none;
+        padding: 5px 12px;
+        font-weight: 600;
+        color: {muted};
     }}
     QPushButton#ModeBtnLeft:checked, QPushButton#ModeBtnRight:checked {{
-        background-color: {muted if dark else "#4B5565"};
+        background-color: {accent};
+        border-color: {accent};
         color: #FFFFFF;
     }}
     QPushButton#PrimaryBtn {{
@@ -213,7 +249,7 @@ def build_qss(dark: bool) -> str:
         color: #FFFFFF;
         font-weight: 700;
         padding: 7px 16px;
-        border-radius: 7px;
+        border-radius: 8px;
     }}
     QPushButton#PrimaryBtn:hover {{
         background-color: {accent_hover};
@@ -225,25 +261,29 @@ def build_qss(dark: bool) -> str:
     QPushButton#PrimaryBtn:disabled {{
         background-color: {surface_alt};
         border-color: {border};
-        color: {muted};
+        color: {disabled_fg};
     }}
     QPushButton#DangerBtn {{
-        background-color: rgba(239, 68, 68, 0.16);
-        border: 1px solid rgba(239, 68, 68, 0.48);
-        color: #F87171;
+        background-color: rgba(239, 68, 68, 0.14);
+        border: 1px solid rgba(239, 68, 68, 0.45);
+        color: #EF4444;
         font-weight: 600;
     }}
     QPushButton#DangerBtn:hover {{
         background-color: #DC2626;
+        border-color: #DC2626;
         color: #FFFFFF;
     }}
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
         background-color: {input_bg};
         border: 1px solid {border};
-        border-radius: 7px;
+        border-radius: 8px;
         padding: 5px 10px;
         min-height: 22px;
         color: {fg};
+    }}
+    QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+        border-color: {accent};
     }}
     QPlainTextEdit#ConsoleText, QPlainTextEdit#CodeView {{
         background-color: {console_bg};
@@ -263,6 +303,7 @@ def build_qss(dark: bool) -> str:
     QCheckBox::indicator:checked {{
         background-color: {accent};
         border-color: {accent};
+        image: url("{check_icon_url}");
     }}
     QCheckBox#SwitchToggle::indicator {{
         width: 38px;
@@ -279,7 +320,7 @@ def build_qss(dark: bool) -> str:
         background-color: {surface_alt};
         border: 1px solid {border};
         border-radius: 5px;
-        height: 10px;
+        height: 9px;
         text-align: center;
     }}
     QProgressBar::chunk {{

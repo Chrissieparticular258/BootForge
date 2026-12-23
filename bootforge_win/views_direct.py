@@ -124,10 +124,15 @@ class DirectFlashWinView(QWidget):
         dz_lay.setContentsMargins(14, 12, 14, 12)
         dz_lay.setSpacing(12)
 
-        lbl_icon = QLabel("💿")
-        f_i = QFont()
-        f_i.setPointSize(18)
-        lbl_icon.setFont(f_i)
+        from bootforge_win.icons import make_vector_pixmap
+
+        lbl_icon = QLabel()
+        lbl_icon.setFixedSize(42, 42)
+        lbl_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_icon.setStyleSheet(
+            "background-color: rgba(59, 130, 246, 0.16); border-radius: 11px; border: none;"
+        )
+        lbl_icon.setPixmap(make_vector_pixmap("disc", color="#3B82F6", size=22))
         dz_lay.addWidget(lbl_icon)
 
         self._lbl_drop = QLabel("Glissez un fichier .iso ou .img ici, ou cliquez sur Choisir")
@@ -295,9 +300,19 @@ class DirectFlashWinView(QWidget):
         wa_lay.addWidget(btn_cfg_win)
         cw_lay.addWidget(self._row_win_adv)
 
-        self._lbl_win_tip = QLabel("💡 Astuce : débranchez vos autres disques externes pendant l'installation Windows.")
+        from bootforge_win.icons import make_vector_pixmap
+
+        tip_row = QHBoxLayout()
+        tip_row.setSpacing(6)
+        tip_ic = QLabel()
+        tip_ic.setPixmap(make_vector_pixmap("bulb", color="#F59E0B", size=15))
+        tip_ic.setFixedSize(16, 16)
+        tip_row.addWidget(tip_ic)
+        self._lbl_win_tip = QLabel("Astuce : débranchez vos autres disques externes pendant l'installation Windows.")
         self._lbl_win_tip.setObjectName("Muted")
-        cw_lay.addWidget(self._lbl_win_tip)
+        self._lbl_win_tip.setWordWrap(True)
+        tip_row.addWidget(self._lbl_win_tip, 1)
+        cw_lay.addLayout(tip_row)
         r_lay.addWidget(self._card_win)
 
         # Card: Linux Persistence (Advanced / when Linux)
@@ -332,10 +347,10 @@ class DirectFlashWinView(QWidget):
         p_card_lay.setContentsMargins(14, 12, 14, 12)
         self._part_map = PartitionMapWidget()
         p_card_lay.addWidget(self._part_map)
-        self._scroll_layout.addWidget(self._part_card)
 
         scroll.setWidget(self._scroll_widget)
         main_layout.addWidget(scroll, 1)
+        main_layout.addWidget(self._part_card)
 
         # Action footer
         h_foot = QHBoxLayout()

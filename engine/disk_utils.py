@@ -151,10 +151,10 @@ def _collect_sys_usb_metadata(dev_name: str) -> tuple[Optional[int], Optional[st
                     if "=" in line:
                         k, v = line.split("=", 1)
                         props[k.strip()] = v.strip()
-                vid = props.get("ID_VENDOR_ID")
-                pid = props.get("ID_MODEL_ID")
-                if vid and pid:
-                    vid_pid = f"{vid}:{pid}"
+                udev_vid = props.get("ID_VENDOR_ID") or ""
+                udev_pid = props.get("ID_MODEL_ID") or ""
+                if udev_vid and udev_pid:
+                    vid_pid = f"{udev_vid}:{udev_pid}"
         except (OSError, subprocess.SubprocessError):
             pass
 
@@ -435,7 +435,6 @@ def plan_partition_layout(
 ) -> List[Dict[str, Any]]:
     """Compute a precise partition blueprint for both UI preview and parted/sgdisk execution."""
     mib = 1024 * 1024
-    gib = 1024 * mib
     total_mib = max(disk_size_bytes // mib, 64)
 
     segments: List[Dict[str, Any]] = []

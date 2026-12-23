@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -19,7 +18,7 @@ import gi
 gi.require_version("GLib", "2.0")
 from gi.repository import GLib
 
-from engine.catalog import OFFICIAL_CATALOG, default_downloads_dir
+from engine.catalog import catalog_item_filename, default_downloads_dir
 from engine.net_security import CATALOG_INITIAL_HOSTS, download_https_atomic
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -281,9 +280,7 @@ class ActiveProcessController:
         def _worker() -> None:
             try:
                 url = str(item.get("url") or "")
-                parsed = urllib.parse.urlparse(url)
-                raw_name = os.path.basename(parsed.path) or f"{item.get('id', 'image')}.iso"
-                safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name).lstrip(".") or f"{item.get('id', 'image')}.iso"
+                safe_name = catalog_item_filename(item)
                 target_dir = Path(dest_dir or str(default_downloads_dir())).resolve()
                 target_dir.mkdir(parents=True, exist_ok=True)
                 dest_path = target_dir / safe_name

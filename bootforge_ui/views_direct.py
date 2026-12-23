@@ -21,7 +21,7 @@ from bootforge_ui.theme import esc, format_bytes, make_icon_button, set_button_t
 from bootforge_ui.widgets import PartitionMapWidget, WinTweaksDialog, present_confirm_destroy_dialog
 
 
-class DirectFlashView(Gtk.ScrolledWindow):
+class DirectFlashView(Gtk.Box):
     """Single-system USB creation view adapting between Simple and Advanced modes."""
 
     def __init__(
@@ -33,8 +33,7 @@ class DirectFlashView(Gtk.ScrolledWindow):
         on_toast: Callable[[str], None],
         on_layout_changed: Callable[[], None],
     ) -> None:
-        super().__init__()
-        self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
         self._get_device = get_device
         self._is_busy = is_busy
@@ -64,16 +63,20 @@ class DirectFlashView(Gtk.ScrolledWindow):
             "timezone": "Romance Standard Time",
         }
 
+        self._scroll = Gtk.ScrolledWindow()
+        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_vexpand(True)
+
         self._clamp = Adw.Clamp(
             maximum_size=760,
-            margin_top=14,
-            margin_bottom=18,
-            margin_start=16,
-            margin_end=16,
+            margin_top=16,
+            margin_bottom=16,
+            margin_start=18,
+            margin_end=18,
         )
-        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
 
-        self._cols = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        self._cols = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         self._cols.set_homogeneous(False)
 
         # ================= COLUMN A: Image Source & Drivers =================
@@ -83,31 +86,44 @@ class DirectFlashView(Gtk.ScrolledWindow):
 
         drop_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         drop_box.add_css_class("bf-dropzone")
-        drop_box.set_margin_bottom(8)
+        drop_box.set_valign(Gtk.Align.START)
+        drop_box.set_margin_bottom(10)
         drop_box.set_margin_start(2)
         drop_box.set_margin_end(2)
 
-        drop_pad = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        drop_pad.set_margin_top(10)
-        drop_pad.set_margin_bottom(10)
-        drop_pad.set_margin_start(12)
-        drop_pad.set_margin_end(12)
+        drop_pad = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        drop_pad.set_margin_top(14)
+        drop_pad.set_margin_bottom(14)
+        drop_pad.set_margin_start(16)
+        drop_pad.set_margin_end(16)
         drop_pad.set_hexpand(True)
+        drop_pad.set_valign(Gtk.Align.CENTER)
 
+        ic_wrap = Gtk.Box()
+        ic_wrap.add_css_class("bf-drop-icon-wrap")
+        ic_wrap.set_size_request(44, 44)
+        ic_wrap.set_halign(Gtk.Align.CENTER)
+        ic_wrap.set_valign(Gtk.Align.CENTER)
         ic = Gtk.Image.new_from_icon_name("media-optical-symbolic")
-        ic.set_pixel_size(24)
-        ic.add_css_class("accent")
-        drop_pad.append(ic)
+        ic.set_pixel_size(22)
+        ic.set_halign(Gtk.Align.CENTER)
+        ic.set_valign(Gtk.Align.CENTER)
+        ic.set_hexpand(True)
+        ic_wrap.append(ic)
+        drop_pad.append(ic_wrap)
 
         self._drop_lbl = Gtk.Label(
-            label="Glissez un fichier .iso ou .img ici, ou cliquez sur Choisir",
+            label=t("direct_s_drop_label"),
             xalign=0,
             wrap=True,
         )
+        self._drop_lbl.set_valign(Gtk.Align.CENTER)
         self._drop_lbl.set_hexpand(True)
+        self._drop_lbl.add_css_class("heading")
         drop_pad.append(self._drop_lbl)
 
-        self._pick_iso_btn = make_icon_button("Choisir...", "document-open-symbolic", ("suggested-action",))
+        self._pick_iso_btn = make_icon_button(t("catalog_btn_browse"), "document-open-symbolic", ("suggested-action",))
+        self._pick_iso_btn.set_valign(Gtk.Align.CENTER)
         self._pick_iso_btn.connect("clicked", self._pick_iso_file)
         drop_pad.append(self._pick_iso_btn)
         drop_box.append(drop_pad)
@@ -292,19 +308,42 @@ class DirectFlashView(Gtk.ScrolledWindow):
         self._cols.append(right_col)
         root_box.append(self._cols)
 
-        # Advanced-only PartitionMap visualizer
-        self._part_frame = Adw.PreferencesGroup()
-        self._part_map = PartitionMapWidget()
-        map_holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        map_holder.set_margin_top(10)
-        map_holder.set_margin_bottom(10)
-        map_holder.set_margin_start(12)
-        map_holder.set_margin_end(12)
-        map_holder.append(self._part_map)
-        self._part_frame.add(map_holder)
-        root_box.append(self._part_frame)
+        # Simple-mode Step 3: Live Pre-flight Summary Card
+        self._grp_summary = Adw.PreferencesGroup()
+        self._summary_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self._summary_card.add_css_class("bf-summary-card")
+        self._summary_ic = Gtk.Image.new_from_icon_name("dialog-information-symbolic")
+        self._summary_ic.set_pixel_size(22)
+        self._summary_ic.set_valign(Gtk.Align.CENTER)
+        self._summary_card.append(self._summary_ic)
 
-        # Action footer
+        sum_txt_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        sum_txt_box.set_hexpand(True)
+        self._summary_title = Gtk.Label(xalign=0, wrap=True)
+        self._summary_title.add_css_class("heading")
+        self._summary_sub = Gtk.Label(xalign=0, wrap=True)
+        self._summary_sub.add_css_class("caption")
+        self._summary_sub.add_css_class("dim-label")
+        sum_txt_box.append(self._summary_title)
+        sum_txt_box.append(self._summary_sub)
+        self._summary_card.append(sum_txt_box)
+        self._grp_summary.add(self._summary_card)
+        root_box.append(self._grp_summary)
+
+        self._clamp.set_child(root_box)
+        self._scroll.set_child(self._clamp)
+        self.append(self._scroll)
+
+        # ================= DOCKED BOTTOM BAR (ALWAYS VISIBLE) =================
+        dock_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        dock_wrap.add_css_class("bf-action-footer")
+
+        self._part_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self._part_frame.add_css_class("bf-part-card")
+        self._part_map = PartitionMapWidget()
+        self._part_frame.append(self._part_map)
+        dock_wrap.append(self._part_frame)
+
         action_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self._action_hint = Gtk.Label(xalign=0, wrap=True)
         self._action_hint.add_css_class("caption")
@@ -312,18 +351,17 @@ class DirectFlashView(Gtk.ScrolledWindow):
         self._action_hint.set_hexpand(True)
         action_box.append(self._action_hint)
 
-        self._btn_dry = make_icon_button("Simuler", "system-run-symbolic")
+        self._btn_dry = make_icon_button(t("direct_btn_dry"), "system-run-symbolic")
         self._btn_dry.connect("clicked", lambda *_: self._trigger_flash(dry_run=True))
 
-        self._btn_flash = make_icon_button("Créer la clé", "media-playback-start-symbolic", ("suggested-action",))
+        self._btn_flash = make_icon_button(t("direct_s_btn_flash"), "media-playback-start-symbolic", ("suggested-action", "bf-cta-lg"))
         self._btn_flash.connect("clicked", lambda *_: self._trigger_flash(dry_run=False))
 
         action_box.append(self._btn_dry)
         action_box.append(self._btn_flash)
-        root_box.append(action_box)
+        dock_wrap.append(action_box)
+        self.append(dock_wrap)
 
-        self._clamp.set_child(root_box)
-        self.set_child(self._clamp)
         self.set_simple_mode(True)
 
     def apply_language(self) -> None:
@@ -394,6 +432,9 @@ class DirectFlashView(Gtk.ScrolledWindow):
         self._sw_win_simple.set_visible(simple)
         self._row_win_tweaks.set_visible(not simple)
         self._combo_persist_type.set_visible(not simple)
+        self._grp_summary.set_visible(simple)
+        self._grp_summary.set_title(esc(t("direct_s_step3_title")))
+        self._grp_summary.set_description(esc(t("direct_s_step3_desc")))
         self._part_frame.set_visible(not simple)
         self._btn_dry.set_visible(not simple)
 
@@ -687,31 +728,47 @@ class DirectFlashView(Gtk.ScrolledWindow):
         self._btn_dry.set_sensitive(can_run)
         self._btn_flash.set_sensitive(can_run)
 
+        for cls in ("bf-summary-ready", "bf-summary-warn"):
+            self._summary_card.remove_css_class(cls)
+
         if busy:
-            self._action_hint.set_label("Création en cours, veuillez patienter...")
+            msg = t("status_badge_running")
+            self._action_hint.set_label(msg)
+            self._summary_ic.set_from_icon_name("emblem-synchronizing-symbolic")
+            self._summary_title.set_label(msg)
+            self._summary_sub.set_label(t("close_guard_body"))
+            self._summary_card.add_css_class("bf-summary-warn")
         elif not dev:
-            self._action_hint.set_label(
-                "Branchez une clé USB ci-dessus pour commencer."
-                if self._simple_mode
-                else "Sélectionnez un périphérique USB cible ci-dessus."
-            )
+            hint = t("direct_summary_wait_usb") if self._simple_mode else t("app_no_device")
+            self._action_hint.set_label(hint)
+            self._summary_ic.set_from_icon_name("drive-removable-media-symbolic")
+            self._summary_title.set_label(t("app_no_device"))
+            self._summary_sub.set_label(t("direct_summary_wait_usb"))
         elif dev.get("is_system_disk"):
-            self._action_hint.set_label("Disque système protégé : écriture bloquée.")
+            hint = t("app_system_disk_tag")
+            self._action_hint.set_label(hint)
+            self._summary_ic.set_from_icon_name("security-high-symbolic")
+            self._summary_title.set_label(hint)
+            self._summary_sub.set_label(t("direct_summary_wait_usb"))
+            self._summary_card.add_css_class("bf-summary-warn")
         elif not iso_ok:
-            self._action_hint.set_label(
-                "Choisissez un fichier .iso ou .img à l’étape 1."
-                if self._simple_mode
-                else "Sélectionnez une image ISO ou IMG valide."
-            )
+            hint = t("direct_summary_wait_iso")
+            self._action_hint.set_label(hint)
+            self._summary_ic.set_from_icon_name("media-optical-symbolic")
+            self._summary_title.set_label(hint)
+            self._summary_sub.set_label(t("direct_s_step1_desc"))
         else:
             fname = os.path.basename(self._iso_path)
+            dev_desc = f"{dev.get('model', 'USB')} ({format_bytes(dev.get('size_bytes', 0))})"
             if self._simple_mode:
-                self._action_hint.set_label(
-                    f"Prêt : {fname} sera installé sur {dev.get('model', 'la clé USB')} (le contenu actuel sera effacé)."
-                )
+                self._action_hint.set_label(t("direct_summary_erase_note"))
+                self._summary_ic.set_from_icon_name("emblem-ok-symbolic")
+                self._summary_title.set_label(f"{fname}  →  {dev_desc}")
+                self._summary_sub.set_label(t("direct_summary_erase_note"))
+                self._summary_card.add_css_class("bf-summary-ready")
             else:
                 self._action_hint.set_label(
-                    f"Prêt : {fname} -> {dev.get('path')} ({format_bytes(dev.get('size_bytes', 0))})"
+                    f"{fname}  →  {dev.get('path')} ({format_bytes(dev.get('size_bytes', 0))})"
                 )
 
     def _build_job(self) -> Dict[str, Any]:

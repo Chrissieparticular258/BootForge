@@ -15,14 +15,14 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Adw, Gdk, Gio, Gtk
 
 from engine.disk_utils import plan_partition_layout, sanitize_volume_label
-from engine.i18n import t
+from engine.i18n import get_current_language, t
 from engine.ventoy_manager import build_ventoy_json
 from bootforge_ui.backend import read_ventoy_state_on_device, run_async
 from bootforge_ui.theme import esc, format_bytes, make_icon_button, set_button_text
 from bootforge_ui.widgets import PartitionMapWidget, present_confirm_destroy_dialog
 
 
-class MultiBootView(Gtk.ScrolledWindow):
+class MultiBootView(Gtk.Box):
     """Multi-system USB builder (Ventoy) adapting between Simple and Advanced modes."""
 
     def __init__(
@@ -33,8 +33,7 @@ class MultiBootView(Gtk.ScrolledWindow):
         on_log: Callable[[str, str], None],
         on_toast: Callable[[str], None],
     ) -> None:
-        super().__init__()
-        self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
         self._get_device = get_device
         self._is_busy = is_busy
@@ -49,12 +48,16 @@ class MultiBootView(Gtk.ScrolledWindow):
         self._remove_relpaths: List[str] = []
         self._action_mode = "ventoy_install"
 
+        self._scroll = Gtk.ScrolledWindow()
+        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_vexpand(True)
+
         self._clamp = Adw.Clamp(
             maximum_size=780,
-            margin_top=14,
-            margin_bottom=18,
-            margin_start=16,
-            margin_end=16,
+            margin_top=16,
+            margin_bottom=16,
+            margin_start=18,
+            margin_end=18,
         )
         root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
 
@@ -179,7 +182,7 @@ class MultiBootView(Gtk.ScrolledWindow):
         self._right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         right_col = self._right_col
 
-        queue_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        queue_hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         qtitle = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self._q_title_lbl = Gtk.Label(xalign=0)
         self._q_title_lbl.add_css_class("heading")
@@ -188,10 +191,10 @@ class MultiBootView(Gtk.ScrolledWindow):
         self._q_sub_lbl.add_css_class("dim-label")
         qtitle.append(self._q_title_lbl)
         qtitle.append(self._q_sub_lbl)
-        qtitle.set_hexpand(True)
         queue_hdr.append(qtitle)
 
-        self._btn_read_usb = make_icon_button("Lire la clé", "view-refresh-symbolic")
+        qbtn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._btn_read_usb = make_icon_button(t("ventoy_btn_read_usb"), "view-refresh-symbolic")
         self._btn_read_usb.connect("clicked", lambda *_: self._read_usb_state(notify=True))
 
         self._btn_json = make_icon_button("Aperçu JSON", "utilities-terminal-symbolic")
@@ -200,9 +203,10 @@ class MultiBootView(Gtk.ScrolledWindow):
         self._btn_add = make_icon_button("Ajouter", "list-add-symbolic", ("suggested-action",))
         self._btn_add.connect("clicked", self._pick_isos)
 
-        queue_hdr.append(self._btn_read_usb)
-        queue_hdr.append(self._btn_json)
-        queue_hdr.append(self._btn_add)
+        qbtn_row.append(self._btn_read_usb)
+        qbtn_row.append(self._btn_json)
+        qbtn_row.append(self._btn_add)
+        queue_hdr.append(qbtn_row)
         right_col.append(queue_hdr)
 
         self._queue_scroll = Gtk.ScrolledWindow()
@@ -215,36 +219,68 @@ class MultiBootView(Gtk.ScrolledWindow):
         self._list_box.set_selection_mode(Gtk.SelectionMode.NONE)
         self._list_box.add_css_class("boxed-list")
 
-        self._empty_status = Adw.StatusPage(
-            icon_name="media-optical-symbolic",
-            title="Aucun système ajouté",
-            description="Ajoutez vos fichiers .iso (par exemple Windows 11 et Ubuntu) avec le bouton ci-dessus.",
-        )
-        self._empty_status.add_css_class("compact")
+        self._empty_status = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._empty_status.set_halign(Gtk.Align.CENTER)
+        self._empty_status.set_valign(Gtk.Align.CENTER)
+        self._empty_status.set_margin_top(26)
+        self._empty_status.set_margin_bottom(26)
+        self._empty_status.set_margin_start(18)
+        self._empty_status.set_margin_end(18)
+
+        empty_ic_wrap = Gtk.Box()
+        empty_ic_wrap.add_css_class("bf-drop-icon-wrap")
+        empty_ic_wrap.set_size_request(44, 44)
+        empty_ic_wrap.set_halign(Gtk.Align.CENTER)
+        empty_ic_wrap.set_valign(Gtk.Align.CENTER)
+        empty_ic = Gtk.Image.new_from_icon_name("media-optical-symbolic")
+        empty_ic.set_pixel_size(22)
+        empty_ic.set_halign(Gtk.Align.CENTER)
+        empty_ic.set_valign(Gtk.Align.CENTER)
+        empty_ic.set_hexpand(True)
+        empty_ic_wrap.append(empty_ic)
+        self._empty_status.append(empty_ic_wrap)
+
+        self._empty_title_lbl = Gtk.Label(label=t("ventoy_empty_title"), wrap=True, justify=Gtk.Justification.CENTER)
+        self._empty_title_lbl.add_css_class("heading")
+        self._empty_status.append(self._empty_title_lbl)
+
+        self._empty_desc_lbl = Gtk.Label(label=t("ventoy_drop_hint"), wrap=True, justify=Gtk.Justification.CENTER)
+        self._empty_desc_lbl.add_css_class("caption")
+        self._empty_desc_lbl.add_css_class("dim-label")
+        self._empty_status.append(self._empty_desc_lbl)
 
         self._queue_box.append(self._empty_status)
         self._queue_box.append(self._list_box)
         self._list_box.set_visible(False)
 
         self._queue_scroll.set_child(self._queue_box)
+        self._queue_scroll.add_css_class("bf-dropzone")
+
+        vdrop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        vdrop.connect("enter", lambda *_: (self._queue_scroll.add_css_class("bf-drag-hover"), Gdk.DragAction.COPY)[1])
+        vdrop.connect("leave", lambda *_: self._queue_scroll.remove_css_class("bf-drag-hover"))
+        vdrop.connect("drop", self._on_queue_files_drop)
+        self._queue_scroll.add_controller(vdrop)
+
         right_col.append(self._queue_scroll)
         self._cols.append(right_col)
 
         root_box.append(self._cols)
 
-        # Advanced-only PartitionMap visualizer
-        self._part_frame = Adw.PreferencesGroup()
-        self._part_map = PartitionMapWidget()
-        map_holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        map_holder.set_margin_top(10)
-        map_holder.set_margin_bottom(10)
-        map_holder.set_margin_start(12)
-        map_holder.set_margin_end(12)
-        map_holder.append(self._part_map)
-        self._part_frame.add(map_holder)
-        root_box.append(self._part_frame)
+        self._clamp.set_child(root_box)
+        self._scroll.set_child(self._clamp)
+        self.append(self._scroll)
 
-        # Footer Actions
+        # ================= DOCKED BOTTOM BAR (ALWAYS VISIBLE) =================
+        dock_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        dock_wrap.add_css_class("bf-action-footer")
+
+        self._part_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self._part_frame.add_css_class("bf-part-card")
+        self._part_map = PartitionMapWidget()
+        self._part_frame.append(self._part_map)
+        dock_wrap.append(self._part_frame)
+
         action_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self._action_hint = Gtk.Label(xalign=0, wrap=True)
         self._action_hint.add_css_class("caption")
@@ -252,18 +288,17 @@ class MultiBootView(Gtk.ScrolledWindow):
         self._action_hint.set_hexpand(True)
         action_box.append(self._action_hint)
 
-        self._btn_dry = make_icon_button("Simuler", "system-run-symbolic")
+        self._btn_dry = make_icon_button(t("direct_btn_dry"), "system-run-symbolic")
         self._btn_dry.connect("clicked", lambda *_: self._trigger_ventoy(dry_run=True))
 
-        self._btn_run = make_icon_button("Préparer la clé", "media-playback-start-symbolic", ("suggested-action",))
+        self._btn_run = make_icon_button(t("ventoy_btn_run_simple"), "media-playback-start-symbolic", ("suggested-action", "bf-cta-lg"))
         self._btn_run.connect("clicked", lambda *_: self._trigger_ventoy(dry_run=False))
 
         action_box.append(self._btn_dry)
         action_box.append(self._btn_run)
-        root_box.append(action_box)
+        dock_wrap.append(action_box)
+        self.append(dock_wrap)
 
-        self._clamp.set_child(root_box)
-        self.set_child(self._clamp)
         self.set_simple_mode(True)
         self._on_device_changed_reset()
 
@@ -308,7 +343,8 @@ class MultiBootView(Gtk.ScrolledWindow):
             self._queue_scroll.set_min_content_height(140)
             set_button_text(self._btn_add, t("ventoy_btn_add_simple"))
             set_button_text(self._btn_run, t("ventoy_btn_run_simple"))
-            self._empty_status.set_description(t("ventoy_empty_title"))
+            self._empty_title_lbl.set_label(t("ventoy_empty_title"))
+            self._empty_desc_lbl.set_label(t("ventoy_drop_hint"))
         else:
             self._clamp.set_maximum_size(1200)
             self._cols.set_orientation(Gtk.Orientation.HORIZONTAL)
@@ -330,7 +366,8 @@ class MultiBootView(Gtk.ScrolledWindow):
             self._queue_scroll.set_min_content_height(150)
             set_button_text(self._btn_add, t("ventoy_btn_add_adv"))
             set_button_text(self._btn_run, t("ventoy_btn_run_adv"))
-            self._empty_status.set_description(t("ventoy_empty_title"))
+            self._empty_title_lbl.set_label(t("ventoy_empty_title"))
+            self._empty_desc_lbl.set_label(t("ventoy_drop_hint"))
 
         self._row_update.set_visible(not simple)
         if simple and self._action_mode == "ventoy_update":
@@ -455,6 +492,24 @@ class MultiBootView(Gtk.ScrolledWindow):
                 pass
 
         dlg.open_multiple(win, None, _done)
+
+    def _on_queue_files_drop(self, _target: Gtk.DropTarget, value: Any, _x: float, _y: float) -> bool:
+        added = 0
+        if isinstance(value, Gdk.FileList):
+            for gf in value.get_files():
+                fpath = gf.get_path()
+                if fpath and os.path.isfile(fpath):
+                    self.add_iso_external(fpath)
+                    added += 1
+        elif isinstance(value, Gio.File):
+            fpath = value.get_path()
+            if fpath and os.path.isfile(fpath):
+                self.add_iso_external(fpath)
+                added += 1
+        if added > 0:
+            self._on_toast(f"{added} fichier(s) ajouté(s).")
+            return True
+        return False
 
     def add_iso_external(self, file_path: str) -> None:
         if not os.path.isfile(file_path):
@@ -716,7 +771,7 @@ class MultiBootView(Gtk.ScrolledWindow):
                                 "skip_product_key": True,
                                 "create_local_account": (prof == "bypass_local"),
                                 "local_username": "Utilisateur",
-                                "locale": "fr-FR",
+                                "locale": "en-US" if get_current_language() == "en" else "fr-FR",
                             },
                         }
                     )
@@ -808,31 +863,30 @@ class MultiBootView(Gtk.ScrolledWindow):
         if self._simple_mode:
             set_button_text(
                 self._btn_run,
-                "Préparer la clé" if self._action_mode == "ventoy_install" else "Mettre à jour la clé",
+                t("ventoy_btn_run_simple") if self._action_mode == "ventoy_install" else t("ventoy_btn_run_update"),
             )
         else:
-            set_button_text(self._btn_run, "Exécuter Ventoy")
+            set_button_text(
+                self._btn_run,
+                t("ventoy_btn_run_apply") if self._action_mode == "ventoy_apply" else t("ventoy_btn_run_exec"),
+            )
 
         if not dev:
-            self._action_hint.set_label("Branchez une clé USB ci-dessus pour la préparer.")
+            self._action_hint.set_label(t("direct_summary_wait_usb"))
         elif dev.get("is_system_disk"):
-            self._action_hint.set_label("Disque système protégé : écriture bloquée.")
+            self._action_hint.set_label(t("app_system_disk_tag"))
         elif self._simple_mode:
             if self._action_mode == "ventoy_install":
-                self._action_hint.set_label(
-                    f"La clé {dev.get('model', 'USB')} sera formatée pour accueillir plusieurs systèmes."
-                )
+                self._action_hint.set_label(t("direct_summary_erase_note"))
             else:
-                self._action_hint.set_label(
-                    f"Mise à jour des fichiers sur {dev.get('model', 'la clé')} sans effacer vos systèmes existants."
-                )
+                self._action_hint.set_label(t("ventoy_s_act_apply_sub"))
         else:
             mode_txt = {
-                "ventoy_install": "Installation complète Ventoy (efface la clé)",
-                "ventoy_update": "Mise à jour non destructive VTOYEFI",
-                "ventoy_apply": "Synchronisation ISO et ventoy.json",
+                "ventoy_install": t("ventoy_a_act_install_title"),
+                "ventoy_update": t("ventoy_a_act_update_title"),
+                "ventoy_apply": t("ventoy_a_act_apply_title"),
             }[self._action_mode]
-            self._action_hint.set_label(f"{mode_txt} sur {dev.get('path')}")
+            self._action_hint.set_label(f"{mode_txt}  →  {dev.get('path')}")
 
     def _trigger_ventoy(self, dry_run: bool) -> None:
         dev = self._get_device()

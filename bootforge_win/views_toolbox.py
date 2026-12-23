@@ -370,12 +370,15 @@ class ToolboxWinView(QWidget):
 
         matched = res.get("matched")
         if matched is True:
-            self._lbl_hash_result.setText("✅ Fichier intact et conforme.")
+            self._lbl_hash_result.setStyleSheet("color: #10B981; font-weight: 700;")
+            self._lbl_hash_result.setText("Fichier intact et conforme.")
             self._on_toast("Fichier vérifié : conforme au code officiel !")
         elif matched is False:
-            self._lbl_hash_result.setText("❌ Attention : empreinte différente !")
+            self._lbl_hash_result.setStyleSheet("color: #EF4444; font-weight: 700;")
+            self._lbl_hash_result.setText("Attention : empreinte différente !")
             self._on_toast("Attention : le fichier ne correspond pas au code fourni !")
         else:
+            self._lbl_hash_result.setStyleSheet("")
             self._lbl_hash_result.setText("Calcul terminé.")
 
     def _run_benchmark(self) -> None:

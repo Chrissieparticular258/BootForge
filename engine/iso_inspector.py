@@ -248,7 +248,13 @@ def _classify_iso_entries(entries: List[Dict[str, str]], info: Dict[str, Any]) -
 
     # Windows detection
     win_wim = None
-    for candidate in ("sources/install.wim", "sources/install.esd", "sources/install.swm", "x64/sources/install.wim"):
+    for candidate in (
+        "sources/install.wim",
+        "sources/install.esd",
+        "sources/install.swm",
+        "x64/sources/install.wim",
+        "x64/sources/install.esd",
+    ):
         if candidate in paths_lower:
             win_wim = candidate
             break
@@ -326,6 +332,7 @@ def compute_hashes(
     algorithms: Optional[List[str]] = None,
     expected_hash: Optional[str] = None,
     progress_cb: Optional[Callable[[int, int, float], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Stream-compute cryptographic hashes (SHA-256 / SHA-1 / MD5) with optional constant-time match."""
     import time
@@ -345,6 +352,8 @@ def compute_hashes(
 
     with open(real_path, "rb") as f:
         while True:
+            if cancel_check and cancel_check():
+                raise InterruptedError("Calcul d'empreinte annulé.")
             chunk = f.read(chunk_size)
             if not chunk:
                 break

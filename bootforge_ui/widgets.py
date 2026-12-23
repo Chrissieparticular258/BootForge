@@ -182,7 +182,7 @@ class PartitionMapWidget(Gtk.Box):
         slice_y = pad + 4.0
         slice_h = max(track_h - 8.0, 14.0)
 
-        for seg, sw in zip(self._segments, final_widths):
+        for seg, sw in zip(self._segments, final_widths, strict=True):
             color_key = str(seg.get("color") or "slate")
             r, g, b = COLOR_PALETTE.get(color_key, COLOR_PALETTE["slate"])
             role = seg.get("role")

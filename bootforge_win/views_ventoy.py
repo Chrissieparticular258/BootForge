@@ -252,7 +252,7 @@ class MultiBootWinView(QWidget):
         self._queue_frame_lay.setContentsMargins(12, 12, 12, 12)
         self._queue_frame_lay.setSpacing(8)
 
-        self._lbl_empty = QLabel("Aucun système ajouté pour l'instant.\nCliquez sur « + Ajouter un fichier » pour choisir vos images ISO.")
+        self._lbl_empty = QLabel(f"{t('ventoy_empty_title')}\n{t('ventoy_drop_hint')}")
         self._lbl_empty.setObjectName("Muted")
         self._lbl_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._queue_frame_lay.addWidget(self._lbl_empty)
@@ -272,10 +272,10 @@ class MultiBootWinView(QWidget):
         p_card_lay.setContentsMargins(14, 12, 14, 12)
         self._part_map = PartitionMapWidget()
         p_card_lay.addWidget(self._part_map)
-        self._scroll_layout.addWidget(self._part_card)
 
         scroll.setWidget(self._scroll_widget)
         main_layout.addWidget(scroll, 1)
+        main_layout.addWidget(self._part_card)
 
         # Footer Actions
         h_foot = QHBoxLayout()
@@ -520,14 +520,25 @@ class MultiBootWinView(QWidget):
             if_lay.setContentsMargins(12, 10, 12, 10)
             if_lay.setSpacing(6)
 
+            from bootforge_win.icons import make_vector_icon, make_vector_pixmap
+
             h_top = QHBoxLayout()
-            os_ic = "🪟" if entry["os_hint"] == "windows" else "🐧"
+            h_top.setSpacing(8)
+            os_ic_lbl = QLabel()
+            if entry["os_hint"] == "windows":
+                os_ic_lbl.setPixmap(make_vector_pixmap("windows", color="#3B82F6", size=16))
+            else:
+                os_ic_lbl.setPixmap(make_vector_pixmap("linux", color="#06B6D4", size=16))
+            os_ic_lbl.setFixedSize(18, 18)
+            h_top.addWidget(os_ic_lbl)
+
             loc_tag = t("ventoy_item_on_usb") if entry["on_usb"] else t("ventoy_item_queued")
-            tag_col = "#10b981" if entry["on_usb"] else "#38bdf8"
-            lbl_n = QLabel(f"<b>{os_ic} {entry['name']}</b> ({format_bytes_i18n(entry['size_bytes'])}) · <span style='color: {tag_col};'>{loc_tag}</span>")
+            tag_col = "#10b981" if entry["on_usb"] else "#3b82f6"
+            lbl_n = QLabel(f"<b>{entry['name']}</b> ({format_bytes_i18n(entry['size_bytes'])}) · <span style='color: {tag_col};'>{loc_tag}</span>")
             h_top.addWidget(lbl_n, 1)
 
             btn_del = QPushButton(t("ventoy_item_remove"))
+            btn_del.setIcon(make_vector_icon("trash", color="#94A3B8", size=14))
             btn_del.clicked.connect(lambda _, item=entry: self._remove_entry(item))
             h_top.addWidget(btn_del)
             if_lay.addLayout(h_top)
@@ -564,9 +575,9 @@ class MultiBootWinView(QWidget):
         self.sync_sensitivity()
 
     def _collect_payload(self) -> Dict[str, Any]:
-        aliases = []
-        auto_install = []
-        add_isos = []
+        aliases: List[Dict[str, str]] = []
+        auto_install: List[Dict[str, str]] = []
+        add_isos: List[str] = []
         default_img = ""
 
         for idx, e in enumerate(self._entries, start=1):

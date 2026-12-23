@@ -79,6 +79,37 @@ class BootForgeI18nTests(unittest.TestCase):
         finally:
             unsubscribe_language_changed(on_change)
 
+    def test_all_ui_literal_keys_exist(self):
+        import ast
+        from pathlib import Path
+        from engine.i18n import STRINGS
+
+        root = Path(__file__).resolve().parents[2]
+        missing = set()
+        empty = set()
+        for folder in ("bootforge_ui", "bootforge_win"):
+            for path in sorted((root / folder).rglob("*.py")):
+                tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Call):
+                        fn = node.func
+                        name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else None)
+                        if (
+                            name == "t"
+                            and node.args
+                            and isinstance(node.args[0], ast.Constant)
+                            and isinstance(node.args[0].value, str)
+                        ):
+                            key = node.args[0].value
+                            if key not in STRINGS:
+                                missing.add(key)
+                            else:
+                                for lang in ("fr", "en"):
+                                    if not STRINGS[key].get(lang):
+                                        empty.add((key, lang))
+        self.assertEqual(sorted(missing), [], f"Missing i18n keys: {sorted(missing)}")
+        self.assertEqual(sorted(empty), [], f"Empty i18n entries: {sorted(empty)}")
+
 
 if __name__ == "__main__":
     unittest.main()

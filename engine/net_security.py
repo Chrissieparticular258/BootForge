@@ -87,6 +87,15 @@ def build_https_opener(allowed_hosts: Optional[Iterable[str]] = None) -> urllib.
     )
 
 
+def _user_agent() -> str:
+    try:
+        from engine import __version__
+
+        return f"BootForge/{__version__}"
+    except Exception:
+        return "BootForge/1.0.1"
+
+
 def fetch_https_bytes(
     url: str,
     *,
@@ -97,7 +106,7 @@ def fetch_https_bytes(
 ) -> bytes:
     """Download bounded bytes over verified HTTPS."""
     validate_https_url(url, allowed_hosts=allowed_hosts)
-    req_headers = {"User-Agent": "BootForge/1.1"}
+    req_headers = {"User-Agent": _user_agent()}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers)
@@ -140,18 +149,24 @@ def download_https_atomic(
     else:
         redir_hosts = redirect_allowed_hosts if redirect_allowed_hosts is not None else allowed_hosts
     opener = build_https_opener(allowed_hosts=redir_hosts)
-    req = urllib.request.Request(url, headers={"User-Agent": "BootForge/1.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": _user_agent()})
 
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest_path.name}.", suffix=".part", dir=str(dest_path.parent))
     tmp_path = Path(tmp_name)
     hasher = hashlib.sha256()
     received = 0
+    total = 0
+    avg_speed = 0.0
 
     try:
         with os.fdopen(fd, "wb") as fout:
             with opener.open(req, timeout=timeout) as resp:
                 validate_https_url(resp.geturl(), allowed_hosts=redir_hosts)
-                total = int(resp.headers.get("Content-Length") or 0)
+                raw_len = resp.headers.get("Content-Length")
+                try:
+                    total = int(raw_len) if raw_len else 0
+                except ValueError:
+                    total = 0
                 t0 = time.monotonic()
                 last_emit = t0
                 while True:
@@ -168,11 +183,18 @@ def download_https_atomic(
                         elapsed = max(now - t0, 0.01)
                         progress_cb(received, total, received / elapsed)
                         last_emit = now
+                total_elapsed = max(time.monotonic() - t0, 0.01)
+                avg_speed = received / total_elapsed
             fout.flush()
             os.fsync(fout.fileno())
 
+        if total > 0 and received != total:
+            raise OSError(
+                f"Téléchargement incomplet pour {dest_path.name} ({received} / {total} octets reçus)."
+            )
+
         if progress_cb:
-            progress_cb(received, received, 0.0)
+            progress_cb(received, total if total > 0 else received, avg_speed)
 
         if norm_expected and hasher.hexdigest().lower() != norm_expected:
             raise ValueError(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import os
 import webbrowser
 from pathlib import Path
@@ -14,6 +15,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -21,8 +23,24 @@ from PyQt6.QtWidgets import (
 )
 
 from bootforge_win.backend import WinTaskController
-from engine.catalog import OFFICIAL_CATALOG, default_downloads_dir, get_localized_catalog
+from engine.catalog import (
+    OFFICIAL_CATALOG,
+    catalog_item_filename,
+    default_downloads_dir,
+    find_downloaded_catalog_path,
+    get_localized_catalog,
+)
 from engine.i18n import get_current_language, t
+
+
+_OS_MONOGRAM = {
+    "ubuntu": ("Ub", "#E95420"),
+    "mint": ("Lm", "#5CA436"),
+    "debian": ("Db", "#C80E50"),
+    "rescue": ("Sr", "#0284C7"),
+    "gparted": ("Gp", "#D97706"),
+    "kali": ("Kl", "#2563EB"),
+}
 
 
 class CatalogWinView(QWidget):
@@ -47,10 +65,12 @@ class CatalogWinView(QWidget):
         self._simple_mode = True
         self._dest_dir = str(default_downloads_dir())
         self._active_category_idx = 0
+        self._search_query = ""
         self._downloaded_paths: Dict[str, str] = {}
         self._dl_buttons: List[QPushButton] = []
 
         self._build_ui()
+        self._scan_existing_downloads()
         self.set_simple_mode(True)
         self._ctrl.download_done.connect(self._on_download_done)
 
@@ -79,6 +99,12 @@ class CatalogWinView(QWidget):
         top_bar.addWidget(self._btn_pick_folder)
         main_layout.addLayout(top_bar)
 
+        self._txt_search = QLineEdit()
+        self._txt_search.setPlaceholderText(t("catalog_search_ph"))
+        self._txt_search.setClearButtonEnabled(True)
+        self._txt_search.textChanged.connect(self._on_search_changed)
+        main_layout.addWidget(self._txt_search)
+
         # Scroll items
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -90,10 +116,21 @@ class CatalogWinView(QWidget):
         scroll.setWidget(self._scroll_widget)
         main_layout.addWidget(scroll, 1)
 
+    def _scan_existing_downloads(self) -> None:
+        for item in OFFICIAL_CATALOG:
+            found = find_downloaded_catalog_path(item, self._dest_dir)
+            if found:
+                self._downloaded_paths[item["id"]] = found
+
+    def _on_search_changed(self, text: str) -> None:
+        self._search_query = text.strip().lower()
+        self._rebuild_rows()
+
     def apply_language(self) -> None:
         """Refresh localized text and catalog strings."""
         self._lbl_dest.setText(t("catalog_folder_lbl", path=self._dest_dir))
         self._btn_pick_folder.setText(t("catalog_folder_btn"))
+        self._txt_search.setPlaceholderText(t("catalog_search_ph"))
         self._rebuild_category_buttons()
         self._rebuild_rows()
 
@@ -119,7 +156,6 @@ class CatalogWinView(QWidget):
         ]
 
     def _rebuild_category_buttons(self) -> None:
-        # Clear existing buttons
         while self._cat_layout.count():
             item = self._cat_layout.takeAt(0)
             w = item.widget()
@@ -129,7 +165,7 @@ class CatalogWinView(QWidget):
 
         cats = self._get_category_labels()
         for idx, c in enumerate(cats):
-            btn = QPushButton(c)
+            btn = QPushButton(c.replace("&", "&&"))
             btn.setCheckable(True)
             self._cat_btn_group.addButton(btn)
             if idx == self._active_category_idx:
@@ -147,9 +183,11 @@ class CatalogWinView(QWidget):
         if d:
             self._dest_dir = d
             self._lbl_dest.setText(t("catalog_folder_lbl", path=d))
+            self._downloaded_paths.clear()
+            self._scan_existing_downloads()
+            self._rebuild_rows()
 
     def _rebuild_rows(self) -> None:
-        # Clear items
         while self._scroll_layout.count():
             item = self._scroll_layout.takeAt(0)
             w = item.widget()
@@ -167,19 +205,45 @@ class CatalogWinView(QWidget):
         items = [
             it
             for it in all_catalog
-            if self._active_category_idx == 0 or it.get(cat_key) == target_cat
+            if (self._active_category_idx == 0 or it.get(cat_key) == target_cat)
+            and (
+                not self._search_query
+                or self._search_query in f"{it['name']} {it['version']} {it['description']} {it['category']}".lower()
+            )
         ]
+
+        if not items:
+            empty_lbl = QLabel(t("catalog_empty_search"))
+            empty_lbl.setObjectName("Muted")
+            empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._scroll_layout.addWidget(empty_lbl)
+            self._scroll_layout.addStretch()
+            return
 
         for item in items:
             frame = QFrame()
             frame.setObjectName("Card")
-            f_lay = QVBoxLayout(frame)
-            f_lay.setContentsMargins(14, 12, 14, 12)
+            outer = QHBoxLayout(frame)
+            outer.setContentsMargins(14, 12, 14, 12)
+            outer.setSpacing(12)
+
+            mono, bg_hex = _OS_MONOGRAM.get(item.get("icon_key", ""), ("OS", "#475569"))
+            os_badge = QLabel(mono)
+            os_badge.setObjectName("OsBadge")
+            os_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            os_badge.setStyleSheet(f"background-color: {bg_hex}; color: #FFFFFF; border-radius: 9px; font-weight: 800;")
+            outer.addWidget(os_badge, 0, Qt.AlignmentFlag.AlignTop)
+
+            f_lay = QVBoxLayout()
             f_lay.setSpacing(6)
 
             h_head = QHBoxLayout()
-            title = item["name"] if self._simple_mode else f"{item['name']} · {item['version']}"
-            lbl_title = QLabel(f"<b>{title}</b>")
+            raw_title = (
+                f"{item['name']} {item['version']}"
+                if self._simple_mode and item["version"] not in item["name"]
+                else (item["name"] if self._simple_mode else f"{item['name']} · {item['version']}")
+            )
+            lbl_title = QLabel(f"<b>{html.escape(raw_title)}</b>")
             lbl_title.setObjectName("GroupTitle")
             h_head.addWidget(lbl_title, 1)
 
@@ -203,6 +267,10 @@ class CatalogWinView(QWidget):
 
             saved_path = self._downloaded_paths.get(item["id"])
             if saved_path and os.path.isfile(saved_path):
+                dl_tag = QLabel(t("catalog_downloaded_badge"))
+                dl_tag.setStyleSheet("color: #10B981; font-weight: 700; font-size: 11.5px;")
+                h_bot.addWidget(dl_tag)
+
                 btn_use = QPushButton(t("catalog_btn_use_simple") if self._simple_mode else t("catalog_btn_use_adv"))
                 btn_use.clicked.connect(lambda _, p=saved_path: self._on_use_in_direct(p))
                 h_bot.addWidget(btn_use)
@@ -220,6 +288,7 @@ class CatalogWinView(QWidget):
                 self._dl_buttons.append(btn_dl)
 
             f_lay.addLayout(h_bot)
+            outer.addLayout(f_lay, 1)
             self._scroll_layout.addWidget(frame)
 
         self._scroll_layout.addStretch()
@@ -231,7 +300,7 @@ class CatalogWinView(QWidget):
 
     def _start_download(self, item: Dict[str, str]) -> None:
         if self._ctrl.is_busy():
-            self._on_toast("Une opération est déjà en cours.")
+            self._on_toast(t("app_job_busy"))
             return
 
         self._on_log("info", f"Téléchargement officiel : {item.get('name')} ({item.get('url')})")
@@ -242,11 +311,11 @@ class CatalogWinView(QWidget):
         self.sync_sensitivity()
         if ok:
             name = Path(path_or_err).name
-            self._on_toast(f"Téléchargement terminé : {name}")
-            # Identify item id from name
+            self._on_toast(name)
             for it in OFFICIAL_CATALOG:
-                if it.get("url", "").endswith(name) or it.get("id") in name:
-                    self._downloaded_paths[it["id"]] = path_or_err
+                item_id = str(it.get("id") or "")
+                if item_id and (catalog_item_filename(it) == name or item_id in name):
+                    self._downloaded_paths[item_id] = path_or_err
             self._rebuild_rows()
         else:
-            self._on_toast(f"Échec du téléchargement : {path_or_err}")
+            self._on_toast(path_or_err)

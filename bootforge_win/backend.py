@@ -18,7 +18,6 @@ from typing import Any, Callable, Dict, List, Optional
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from engine.catalog import default_downloads_dir
-from engine.disk_utils import check_system_dependencies, list_block_devices
 from engine.iso_inspector import compute_hashes
 from engine.net_security import CATALOG_INITIAL_HOSTS, download_https_atomic
 from engine.ventoy_manager import read_ventoy_partition_state

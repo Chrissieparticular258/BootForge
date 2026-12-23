@@ -214,7 +214,7 @@ class ToolboxView(Gtk.ScrolledWindow):
         self._btn_restore.set_label(t("toolbox_clone_btn_restore"))
         self._row_qemu.set_title(t("toolbox_qemu_title"))
         self._row_qemu.set_subtitle(t("toolbox_qemu_desc"))
-        self._btn_qemu.set_label(t("toolbox_qemu_btn"))
+        set_button_text(self._btn_qemu, t("toolbox_qemu_btn"))
         self._combo_wipe_scheme.set_title(t("toolbox_wipe_lbl_table"))
         self._combo_wipe_fs.set_title(t("toolbox_wipe_lbl_format"))
         self._entry_wipe_label.set_title(t("toolbox_wipe_lbl_name"))

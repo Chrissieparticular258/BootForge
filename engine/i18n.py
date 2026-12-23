@@ -105,7 +105,9 @@ def set_current_language(lang: str, persist: bool = True) -> None:
                     data = {}
             data["language"] = lang
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
         except Exception:
             pass
 
@@ -472,16 +474,16 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "en": "JSON Preview",
     },
     "ventoy_btn_add": {
-        "fr": "+ Ajouter un fichier",
-        "en": "+ Add a file",
+        "fr": "Ajouter un fichier",
+        "en": "Add a file",
     },
     "ventoy_btn_add_adv": {
-        "fr": "+ Ajouter ISO",
-        "en": "+ Add ISO",
+        "fr": "Ajouter des ISO",
+        "en": "Add ISOs",
     },
     "ventoy_empty_title": {
-        "fr": "Aucun système ajouté pour l'instant.\nCliquez sur « + Ajouter un fichier » pour choisir vos images ISO.",
-        "en": "No system added yet.\nClick '+ Add a file' to choose your ISO images.",
+        "fr": "Aucun système dans la file d’attente",
+        "en": "No systems queued yet",
     },
     "ventoy_item_on_usb": {
         "fr": "Déjà sur la clé",
@@ -966,10 +968,6 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "en": "Cancel",
     },
 
-    "dialog_tweaks_title": {
-        "fr": "Paramètres Windows 11 (autounattend.xml)",
-        "en": "Windows 11 Setup Tweaks (autounattend.xml)",
-    },
     "dialog_tweaks_grp_bypass": {
         "fr": "Contournements Windows 11 (24H2 / 25H2)",
         "en": "Windows 11 Bypasses (24H2 / 25H2)",
@@ -1022,14 +1020,6 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "fr": "Langue et clavier :",
         "en": "Language & Keyboard:",
     },
-    "dialog_tweaks_tab_opts": {
-        "fr": "Options",
-        "en": "Options",
-    },
-    "dialog_tweaks_tab_xml": {
-        "fr": "Aperçu XML",
-        "en": "XML Preview",
-    },
     "dialog_tweaks_lbl_xml_preview": {
         "fr": "Aperçu généré pour autounattend.xml :",
         "en": "Generated autounattend.xml preview:",
@@ -1075,10 +1065,6 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "fr": "Pour confirmer l'opération, tapez <b>{word}</b> ci-dessous :",
         "en": "To confirm this operation, type <b>{word}</b> below:",
     },
-    "dialog_confirm_word": {
-        "fr": "EFFACER",
-        "en": "ERASE",
-    },
     "dialog_confirm_btn_exec": {
         "fr": "Effacer et démarrer",
         "en": "Erase and start",
@@ -1117,30 +1103,26 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "en": "Close",
     },
     "dialog_preflight_status_ok": {
-        "fr": "✅ Présent",
-        "en": "✅ Installed",
+        "fr": "Présent",
+        "en": "Installed",
     },
     "dialog_preflight_status_miss": {
-        "fr": "❌ Manquant",
-        "en": "❌ Missing",
+        "fr": "Manquant",
+        "en": "Missing",
     },
     "dialog_preflight_status_ready": {
-        "fr": "✅ Prêt",
-        "en": "✅ Ready",
+        "fr": "Prêt",
+        "en": "Ready",
     },
     "dialog_preflight_status_dl": {
-        "fr": "⚡ Téléchargement auto",
-        "en": "⚡ Auto-download",
+        "fr": "Téléchargement auto",
+        "en": "Auto-download",
     },
     "dialog_preflight_status_opt": {
-        "fr": "⚪ Optionnel",
-        "en": "⚪ Optional",
+        "fr": "Optionnel",
+        "en": "Optional",
     },
 
-    "dialog_about_title": {
-        "fr": "À propos de BootForge",
-        "en": "About BootForge",
-    },
     "dialog_about_edition_win": {
         "fr": "Version {ver} · Windows Edition (64 bits)",
         "en": "Version {ver} · Windows Edition (64-bit)",
@@ -1350,36 +1332,333 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "en": "Checking GitHub Releases over verified HTTPS...",
     },
     "update_status_up_to_date": {
-        "fr": "✅ BootForge est à jour (v{ver}).",
-        "en": "✅ BootForge is up to date (v{ver}).",
+        "fr": "BootForge est à jour (v{ver}).",
+        "en": "BootForge is up to date (v{ver}).",
     },
     "update_status_available": {
-        "fr": "🆕 Mise à jour vérifiée disponible : v{ver} ({asset})",
-        "en": "🆕 Verified update available: v{ver} ({asset})",
+        "fr": "Mise à jour vérifiée disponible : v{ver} ({asset})",
+        "en": "Verified update available: v{ver} ({asset})",
     },
     "update_status_blocked": {
-        "fr": "🛡️ Installation automatique bloquée : {reason}",
-        "en": "🛡️ Automatic update blocked: {reason}",
+        "fr": "Installation automatique bloquée : {reason}",
+        "en": "Automatic update blocked: {reason}",
     },
     "update_status_busy": {
-        "fr": "⏳ Opération USB active : installation différée jusqu'à la fin du travail.",
-        "en": "⏳ USB operation active: installation deferred until job finishes.",
+        "fr": "Opération USB active : installation différée jusqu'à la fin du travail.",
+        "en": "USB operation active: installation deferred until job finishes.",
     },
     "update_status_downloading": {
         "fr": "Téléchargement sécurisé et contrôle SHA-256...",
         "en": "Downloading and verifying SHA-256...",
     },
     "update_status_installed_deb": {
-        "fr": "✅ Paquet .deb installé. Redémarrez BootForge pour utiliser la nouvelle version.",
-        "en": "✅ .deb package installed. Restart BootForge to launch the new version.",
+        "fr": "Paquet .deb installé. Redémarrez BootForge pour utiliser la nouvelle version.",
+        "en": ".deb package installed. Restart BootForge to launch the new version.",
     },
     "update_status_extracted": {
-        "fr": "✅ Archive vérifiée extraite dans : {path}",
-        "en": "✅ Verified archive extracted to: {path}",
+        "fr": "Archive vérifiée extraite dans : {path}",
+        "en": "Verified archive extracted to: {path}",
     },
     "update_status_win_launched": {
-        "fr": "🚀 Installateur Windows vérifié lancé. Fermeture de BootForge...",
-        "en": "🚀 Verified Windows installer launched. Closing BootForge...",
+        "fr": "Installateur Windows vérifié lancé. Fermeture de BootForge...",
+        "en": "Verified Windows installer launched. Closing BootForge...",
+    },
+    "update_badge_ready": {
+        "fr": "MàJ v{ver}",
+        "en": "Update v{ver}",
+    },
+    "status_badge_running": {
+        "fr": "EN COURS",
+        "en": "RUNNING",
+    },
+    "status_badge_sim": {
+        "fr": "SIMULATION",
+        "en": "DRY RUN",
+    },
+    "status_badge_cancelled": {
+        "fr": "ANNULÉ",
+        "en": "CANCELLED",
+    },
+    "app_system_disk_tag": {
+        "fr": "DISQUE SYSTÈME",
+        "en": "SYSTEM DISK",
+    },
+    "app_usb_removable_tag": {
+        "fr": "USB AMOVIBLE",
+        "en": "REMOVABLE USB",
+    },
+    "app_hotplug_changed": {
+        "fr": "Périphériques USB mis à jour.",
+        "en": "USB devices updated.",
+    },
+    "app_job_busy": {
+        "fr": "Une opération est déjà en cours.",
+        "en": "An operation is already running.",
+    },
+    "app_missing_tools_toast": {
+        "fr": "Certains outils Linux manquent : vérifiez le menu « Outils système ».",
+        "en": "Some Linux tools are missing: check the System Tools menu.",
+    },
+    "close_guard_title": {
+        "fr": "Opération USB en cours",
+        "en": "USB operation in progress",
+    },
+    "close_guard_body": {
+        "fr": "Fermer BootForge maintenant risque d’interrompre l’écriture et de corrompre la clé USB. Voulez-vous vraiment annuler et quitter ?",
+        "en": "Closing BootForge now may interrupt the write and leave the USB drive unusable. Are you sure you want to cancel and quit?",
+    },
+    "close_guard_stay": {
+        "fr": "Rester",
+        "en": "Stay",
+    },
+    "close_guard_quit": {
+        "fr": "Annuler et quitter",
+        "en": "Cancel & Quit",
+    },
+    "direct_summary_wait_usb": {
+        "fr": "Branchez une clé USB dans la barre supérieure pour continuer.",
+        "en": "Plug in a USB drive in the top bar to continue.",
+    },
+    "direct_summary_wait_iso": {
+        "fr": "Choisissez un fichier .iso ou .img à l’étape 1.",
+        "en": "Select an .iso or .img file in step 1.",
+    },
+    "direct_summary_erase_note": {
+        "fr": "Toutes les données présentes sur la clé sélectionnée seront effacées.",
+        "en": "All existing data on the selected USB drive will be erased.",
+    },
+    "ventoy_drop_hint": {
+        "fr": "Glissez plusieurs fichiers .iso ici ou cliquez sur Ajouter",
+        "en": "Drop multiple .iso files here or click Add",
+    },
+    "ventoy_btn_run_update": {
+        "fr": "Mettre à jour la clé",
+        "en": "Update USB drive",
+    },
+    "ventoy_btn_run_apply": {
+        "fr": "Appliquer les changements",
+        "en": "Apply changes",
+    },
+    "ventoy_btn_run_exec": {
+        "fr": "Exécuter Ventoy",
+        "en": "Run Ventoy",
+    },
+    "catalog_search_ph": {
+        "fr": "Rechercher un système (Ubuntu, Kali, secours…)",
+        "en": "Search an OS (Ubuntu, Kali, rescue…)",
+    },
+    "catalog_downloaded_badge": {
+        "fr": "Téléchargé",
+        "en": "Downloaded",
+    },
+    "catalog_empty_search": {
+        "fr": "Aucun système ne correspond à votre recherche.",
+        "en": "No operating system matches your search.",
+    },
+    "catalog_open_folder": {
+        "fr": "Ouvrir le dossier",
+        "en": "Open folder",
+    },
+    "dialog_copy_btn": {
+        "fr": "Copier",
+        "en": "Copy",
+    },
+    "dialog_save_btn": {
+        "fr": "Valider",
+        "en": "Apply",
+    },
+    # Previously missing keys discovered via AST audit
+    "app_locked_tip": {
+        "fr": "Afficher les disques système / protégés (mode avancé uniquement)",
+        "en": "Show system / protected drives (advanced mode only)",
+    },
+    "bar_refresh": {
+        "fr": "Actualiser",
+        "en": "Refresh",
+    },
+    "menu_lang": {
+        "fr": "Langue (FR / EN)",
+        "en": "Language (FR / EN)",
+    },
+    "direct_btn_analyze": {
+        "fr": "Analyser",
+        "en": "Analyze",
+    },
+    "direct_s_btn_flash": {
+        "fr": "Créer la clé USB",
+        "en": "Create USB drive",
+    },
+    "direct_s_drop_label": {
+        "fr": "Glissez une image .iso ou .img ici\nou cliquez pour parcourir",
+        "en": "Drop an .iso or .img image here\nor click to browse",
+    },
+    "direct_s_label_title": {
+        "fr": "Nom de la clé",
+        "en": "Drive label",
+    },
+    "direct_s_persist_desc": {
+        "fr": "Conservez vos fichiers et réglages entre deux démarrages Live Linux.",
+        "en": "Keep your files and settings across Live Linux reboots.",
+    },
+    "direct_s_persist_size": {
+        "fr": "Espace de sauvegarde",
+        "en": "Storage space",
+    },
+    "direct_s_persist_sub": {
+        "fr": "Taille allouée à la persistance (0 = désactivée)",
+        "en": "Space allocated for persistence (0 = disabled)",
+    },
+    "direct_s_persist_title": {
+        "fr": "Mémoire persistante (Linux)",
+        "en": "Persistent storage (Linux)",
+    },
+    "direct_s_win_title": {
+        "fr": "Options Windows 11",
+        "en": "Windows 11 options",
+    },
+    "direct_s_win_tweaks_row": {
+        "fr": "Ignorer TPM 2.0, Secure Boot et compte Microsoft",
+        "en": "Bypass TPM 2.0, Secure Boot & Microsoft account",
+    },
+    "direct_s_win_tweaks_sub": {
+        "fr": "Injecte automatiquement un fichier autounattend.xml recommandé.",
+        "en": "Automatically injects a recommended autounattend.xml file.",
+    },
+    "direct_a_btn_flash": {
+        "fr": "Démarrer le flash",
+        "en": "Start flashing",
+    },
+    "direct_a_drop_label": {
+        "fr": "Déposez une image ISO / IMG\nou cliquez pour sélectionner un fichier",
+        "en": "Drop an ISO / IMG image\nor click to select a file",
+    },
+    "direct_a_label_title": {
+        "fr": "Nom de volume (label)",
+        "en": "Volume label",
+    },
+    "direct_a_persist_desc": {
+        "fr": "Partition casper-rw / persistence pour distributions Live Linux.",
+        "en": "casper-rw / persistence partition for Live Linux distributions.",
+    },
+    "direct_a_persist_size": {
+        "fr": "Taille persistance (Go)",
+        "en": "Persistence size (GB)",
+    },
+    "direct_a_persist_sub": {
+        "fr": "Disponible pour Ubuntu, Mint, Debian Live et Kali Linux.",
+        "en": "Available for Ubuntu, Mint, Debian Live, and Kali Linux.",
+    },
+    "direct_a_persist_title": {
+        "fr": "Persistance Linux (casper-rw)",
+        "en": "Linux persistence (casper-rw)",
+    },
+    "direct_a_step1_desc": {
+        "fr": "Sélectionnez et inspectez l’image source avant l’écriture.",
+        "en": "Select and inspect the source image before writing.",
+    },
+    "direct_a_step1_title": {
+        "fr": "1. Image source (.iso / .img)",
+        "en": "1. Source image (.iso / .img)",
+    },
+    "direct_a_step2_desc": {
+        "fr": "Configurez le moteur, le schéma de partition et le système de fichiers.",
+        "en": "Configure the engine, partition scheme, and filesystem.",
+    },
+    "direct_a_step2_title": {
+        "fr": "2. Paramètres d’écriture et de partition",
+        "en": "2. Write & partition settings",
+    },
+    "direct_a_win_title": {
+        "fr": "Personnalisation Windows (autounattend.xml)",
+        "en": "Windows customization (autounattend.xml)",
+    },
+    "direct_a_win_tweaks_row": {
+        "fr": "Options d’installation Windows 11",
+        "en": "Windows 11 setup options",
+    },
+    "ventoy_btn_add_simple": {
+        "fr": "Ajouter des ISO…",
+        "en": "Add ISOs…",
+    },
+    "ventoy_btn_read_usb": {
+        "fr": "Lire la clé",
+        "en": "Scan drive",
+    },
+    "ventoy_s_act_apply_sub": {
+        "fr": "Ajoute des ISO et applique les réglages sans formater la clé.",
+        "en": "Adds ISOs and applies settings without erasing the drive.",
+    },
+    "ventoy_s_act_apply_title": {
+        "fr": "Ajouter des systèmes (sans effacer)",
+        "en": "Add systems (keep data)",
+    },
+    "ventoy_s_act_install_sub": {
+        "fr": "Efface et prépare une nouvelle clé multi-boot Ventoy.",
+        "en": "Erases and sets up a fresh Ventoy multi-boot drive.",
+    },
+    "ventoy_s_act_install_title": {
+        "fr": "Préparer une nouvelle clé multi-boot",
+        "en": "Create a fresh multi-boot drive",
+    },
+    "ventoy_s_step3_sub": {
+        "fr": "Ajoutez un ou plusieurs fichiers .iso à copier sur la clé.",
+        "en": "Add one or more .iso files to copy onto the drive.",
+    },
+    "ventoy_s_win_tweaks_row": {
+        "fr": "Simplifier l’installation Windows 11",
+        "en": "Simplify Windows 11 setup",
+    },
+    "ventoy_s_win_tweaks_sub": {
+        "fr": "Contourne TPM 2.0, Secure Boot et le compte Microsoft obligatoire.",
+        "en": "Bypasses TPM 2.0, Secure Boot, and mandatory Microsoft account.",
+    },
+    "ventoy_a_act_apply_sub": {
+        "fr": "Copie les ISO et met à jour ventoy.json sans perte de données.",
+        "en": "Copies ISOs and updates ventoy.json without data loss.",
+    },
+    "ventoy_a_act_apply_title": {
+        "fr": "Appliquer / ajouter des ISO",
+        "en": "Apply / add ISOs",
+    },
+    "ventoy_a_act_install_sub": {
+        "fr": "Formate la cible et installe le chargeur Ventoy complet.",
+        "en": "Formats the target and installs the full Ventoy bootloader.",
+    },
+    "ventoy_a_act_install_title": {
+        "fr": "Installer Ventoy (efface le disque)",
+        "en": "Install Ventoy (erases drive)",
+    },
+    "ventoy_a_act_update_sub": {
+        "fr": "Met à niveau le chargeur Ventoy en préservant les ISO.",
+        "en": "Upgrades the Ventoy bootloader while preserving ISOs.",
+    },
+    "ventoy_a_act_update_title": {
+        "fr": "Mettre à jour Ventoy (sans effacer)",
+        "en": "Update Ventoy (keep data)",
+    },
+    "ventoy_a_step1_desc": {
+        "fr": "Choisissez l’opération à effectuer sur la clé cible.",
+        "en": "Choose the operation to perform on the target drive.",
+    },
+    "ventoy_a_step1_title": {
+        "fr": "1. Action Ventoy",
+        "en": "1. Ventoy action",
+    },
+    "ventoy_a_step2_desc": {
+        "fr": "Configurez le schéma, Secure Boot, le thème et l’injection XML.",
+        "en": "Configure partition style, Secure Boot, theme, and XML injection.",
+    },
+    "ventoy_a_step2_title": {
+        "fr": "2. Règles et configuration (ventoy.json)",
+        "en": "2. Rules & configuration (ventoy.json)",
+    },
+    "ventoy_a_step3_sub": {
+        "fr": "Glissez des images .iso ou sélectionnez celles à injecter.",
+        "en": "Drop .iso images or pick files to inject.",
+    },
+    "ventoy_a_step3_title": {
+        "fr": "3. File d’attente des images ISO",
+        "en": "3. ISO image queue",
     },
 }
 

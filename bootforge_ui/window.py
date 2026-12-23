@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import sys
 import time
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import gi
@@ -26,7 +25,15 @@ from engine.i18n import (
 )
 from bootforge_ui import __app_id__, __version__
 from bootforge_ui.backend import ActiveProcessController, PROJECT_ROOT, run_async
-from bootforge_ui.theme import format_bytes, format_speed, install_css, load_prefs, make_icon_button, save_prefs
+from bootforge_ui.theme import (
+    format_bytes,
+    format_speed,
+    install_css,
+    load_prefs,
+    make_icon_button,
+    save_prefs,
+    set_button_text,
+)
 from bootforge_ui.views_catalog import CatalogView
 from bootforge_ui.views_direct import DirectFlashView
 from bootforge_ui.views_toolbox import ToolboxView
@@ -41,7 +48,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, initial_iso: str = "") -> None:
         super().__init__(application=app)
         self.set_title("BootForge")
-        self.set_default_size(1160, 810)
+        self.set_default_size(1240, 810)
         self.set_size_request(860, 620)
 
         self._proc = ActiveProcessController()
@@ -51,9 +58,12 @@ class BootForgeWindow(Adw.ApplicationWindow):
         self._show_locked = False
         self._deps: Optional[Dict[str, Any]] = None
         self._log_count = 0
+        self._max_log_lines = 1500
         self._dropdown_updating = False
         self._mode_updating = False
         self._latest_update_result: Optional[UpdateCheckResult] = None
+        self._hotplug_timer_id = 0
+        self._allow_close_now = False
 
         prefs = load_prefs()
         self._simple_mode = prefs.get("mode", "simple") != "advanced"
@@ -74,7 +84,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
             img = Gtk.Image.new_from_file(str(icon_file))
             img.set_pixel_size(22)
         else:
-            img = Gtk.Image.new_from_icon_name("drive-removable-media-usb-symbolic")
+            img = Gtk.Image.new_from_icon_name("drive-removable-media-symbolic")
             img.set_pixel_size(20)
         brand_box.append(img)
 
@@ -82,6 +92,12 @@ class BootForgeWindow(Adw.ApplicationWindow):
         brand_lbl.add_css_class("heading")
         brand_box.append(brand_lbl)
         header.pack_start(brand_box)
+
+        self._btn_update_pill = Gtk.Button(label="")
+        self._btn_update_pill.add_css_class("bf-update-pill")
+        self._btn_update_pill.set_visible(False)
+        self._btn_update_pill.connect("clicked", self._open_updates)
+        header.pack_start(self._btn_update_pill)
 
         self._switcher = Adw.ViewSwitcher()
         self._switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
@@ -103,13 +119,14 @@ class BootForgeWindow(Adw.ApplicationWindow):
         )
 
         cur_lang = get_current_language()
-        self._btn_lang = Gtk.Button(label="FR 🇫🇷" if cur_lang == "fr" else "EN 🇬🇧")
+        self._btn_lang = Gtk.Button(label="FR" if cur_lang == "fr" else "EN")
+        self._btn_lang.add_css_class("bf-mono")
         self._btn_lang.set_tooltip_text(t("app_lang_tip"))
         self._btn_lang.connect("clicked", lambda *_: self._toggle_language())
 
         self._btn_console = Gtk.ToggleButton(
             icon_name="utilities-terminal-symbolic",
-            tooltip_text=t("app_console_tip"),
+            tooltip_text=f"{t('app_console_tip')} (Ctrl+L)",
         )
         self._btn_console.connect("toggled", self._on_console_toggled)
 
@@ -136,11 +153,11 @@ class BootForgeWindow(Adw.ApplicationWindow):
         dev_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         dev_bar.add_css_class("bf-device-bar")
 
-        usb_ic = Gtk.Image.new_from_icon_name("drive-removable-media-usb-symbolic")
+        usb_ic = Gtk.Image.new_from_icon_name("drive-removable-media-symbolic")
         usb_ic.set_pixel_size(18)
         dev_bar.append(usb_ic)
 
-        self._usb_lbl = Gtk.Label(label="Clé USB :")
+        self._usb_lbl = Gtk.Label(label=t("app_device_label"))
         self._usb_lbl.add_css_class("heading")
         dev_bar.append(self._usb_lbl)
 
@@ -156,12 +173,13 @@ class BootForgeWindow(Adw.ApplicationWindow):
         self._dev_meta_lbl.set_visible(False)
         dev_bar.append(self._dev_meta_lbl)
 
-        self._chk_locked = Gtk.CheckButton(label="Disques système (0)")
-        self._chk_locked.set_tooltip_text("Afficher les disques système verrouillés en lecture seule")
+        self._chk_locked = Gtk.CheckButton(label=f"{t('app_system_disks')} (0)")
+        self._chk_locked.set_tooltip_text(t("app_locked_tip"))
         self._chk_locked.connect("toggled", self._on_toggle_locked)
         dev_bar.append(self._chk_locked)
 
-        self._btn_refresh_dev = make_icon_button("Actualiser", "view-refresh-symbolic")
+        self._btn_refresh_dev = make_icon_button(t("app_refresh"), "view-refresh-symbolic")
+        self._btn_refresh_dev.set_tooltip_text(f"{t('app_refresh')} (Ctrl+R)")
         self._btn_refresh_dev.connect("clicked", lambda *_: self.refresh_devices())
         dev_bar.append(self._btn_refresh_dev)
 
@@ -270,13 +288,20 @@ class BootForgeWindow(Adw.ApplicationWindow):
         main_vbox.append(self._console_revealer)
 
         # ================= BOTTOM STATUS & PROGRESS BAR =================
-        status_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        status_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         status_bar.add_css_class("bf-statusbar")
+
+        self._status_dot = Gtk.Box()
+        self._status_dot.add_css_class("bf-status-dot")
+        self._status_dot.add_css_class("bf-dot-ok")
+        self._status_dot.set_valign(Gtk.Align.CENTER)
+        status_bar.append(self._status_dot)
 
         self._status_badge = Gtk.Label(label=t("status_badge_ready"))
         self._status_badge.add_css_class("bf-status-pill")
         self._status_badge.add_css_class("bf-pill-ok")
         self._status_badge.add_css_class("bf-mono")
+        self._status_badge.set_visible(False)
         status_bar.append(self._status_badge)
 
         self._status_msg = Gtk.Label(label=t("status_ready"), xalign=0)
@@ -318,6 +343,13 @@ class BootForgeWindow(Adw.ApplicationWindow):
         toolbar_view.set_content(main_vbox)
         self.set_content(toolbar_view)
 
+        # Keyboard shortcuts & safe close guard
+        self._install_shortcuts()
+        self.connect("close-request", self._on_close_request)
+
+        # Live USB hotplug auto-refresh (debounced)
+        self._install_hotplug_monitor()
+
         # Language listener
         subscribe_language_changed(self._on_language_changed)
 
@@ -332,30 +364,94 @@ class BootForgeWindow(Adw.ApplicationWindow):
         if initial_iso and os.path.isfile(initial_iso):
             self._view_direct.load_iso_external(initial_iso)
 
+    def _install_hotplug_monitor(self) -> None:
+        try:
+            self._vol_monitor = Gio.VolumeMonitor.get()
+            for sig in ("drive-connected", "drive-disconnected", "volume-added", "volume-removed"):
+                self._vol_monitor.connect(sig, self._on_hotplug_event)
+        except Exception:
+            self._vol_monitor = None
+
+    def _on_hotplug_event(self, *_args: Any) -> None:
+        if self._proc.is_busy():
+            return
+        if self._hotplug_timer_id:
+            GLib.source_remove(self._hotplug_timer_id)
+        self._hotplug_timer_id = GLib.timeout_add(650, self._fire_hotplug_refresh)
+
+    def _fire_hotplug_refresh(self) -> bool:
+        self._hotplug_timer_id = 0
+        self.refresh_devices(silent=True)
+        return False
+
+    def _install_shortcuts(self) -> None:
+        shortcuts = [
+            ("<Ctrl>r", "win.refresh-devices"),
+            ("<Ctrl>l", "win.toggle-logs"),
+            ("<Ctrl>o", "win.open-iso"),
+            ("<Ctrl><Shift>m", "win.toggle-mode"),
+            ("<Ctrl>u", "win.updates"),
+            ("<Ctrl>1", "win.tab-direct"),
+            ("<Ctrl>2", "win.tab-ventoy"),
+            ("<Ctrl>3", "win.tab-toolbox"),
+            ("<Ctrl>4", "win.tab-catalog"),
+        ]
+        ctrl = Gtk.ShortcutController()
+        ctrl.set_scope(Gtk.ShortcutScope.LOCAL)
+        for accel, action_name in shortcuts:
+            trigger = Gtk.ShortcutTrigger.parse_string(accel)
+            action = Gtk.NamedAction.new(action_name)
+            if trigger and action:
+                ctrl.add_shortcut(Gtk.Shortcut.new(trigger, action))
+        self.add_controller(ctrl)
+
+    def _on_close_request(self, *_args: Any) -> bool:
+        if self._allow_close_now or not self._proc.is_busy():
+            return False
+
+        dlg = Adw.AlertDialog(
+            heading=t("close_guard_title"),
+            body=t("close_guard_body"),
+        )
+        dlg.add_response("stay", t("close_guard_stay"))
+        dlg.add_response("quit", t("close_guard_quit"))
+        dlg.set_response_appearance("quit", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_default_response("stay")
+        dlg.set_close_response("stay")
+
+        def _on_resp(_d: Adw.AlertDialog, resp: str) -> None:
+            if resp == "quit":
+                self._proc.cancel()
+                self._allow_close_now = True
+                self.close()
+
+        dlg.connect("response", _on_resp)
+        dlg.present(self)
+        return True
+
     def _register_window_actions(self) -> None:
-        act_theme = Gio.SimpleAction.new("toggle-theme", None)
-        act_theme.connect("activate", self._cycle_theme)
-        self.add_action(act_theme)
+        def _add(name: str, cb: Any) -> None:
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", cb)
+            self.add_action(act)
 
-        act_pre = Gio.SimpleAction.new("preflight", None)
-        act_pre.connect("activate", self._open_preflight)
-        self.add_action(act_pre)
+        _add("toggle-theme", self._cycle_theme)
+        _add("preflight", self._open_preflight)
+        _add("toggle-logs", lambda *_: self._btn_console.set_active(not self._btn_console.get_active()))
+        _add("toggle-lang", lambda *_: self._toggle_language())
+        _add("updates", self._open_updates)
+        _add("about", self._open_about)
+        _add("refresh-devices", lambda *_: self.refresh_devices())
+        _add("open-iso", self._open_iso_action)
+        _add("toggle-mode", lambda *_: self.set_simple_mode(not self._simple_mode, persist=True))
+        _add("tab-direct", lambda *_: self._stack.set_visible_child_name("direct"))
+        _add("tab-ventoy", lambda *_: self._stack.set_visible_child_name("ventoy"))
+        _add("tab-toolbox", lambda *_: self._stack.set_visible_child_name("toolbox"))
+        _add("tab-catalog", lambda *_: self._stack.set_visible_child_name("catalog"))
 
-        act_logs = Gio.SimpleAction.new("toggle-logs", None)
-        act_logs.connect("activate", lambda *_: self._btn_console.set_active(not self._btn_console.get_active()))
-        self.add_action(act_logs)
-
-        act_lang = Gio.SimpleAction.new("toggle-lang", None)
-        act_lang.connect("activate", lambda *_: self._toggle_language())
-        self.add_action(act_lang)
-
-        act_updates = Gio.SimpleAction.new("updates", None)
-        act_updates.connect("activate", self._open_updates)
-        self.add_action(act_updates)
-
-        act_about = Gio.SimpleAction.new("about", None)
-        act_about.connect("activate", self._open_about)
-        self.add_action(act_about)
+    def _open_iso_action(self, *_args: Any) -> None:
+        self._stack.set_visible_child_name("direct")
+        self._view_direct._pick_iso_file()
 
     def _on_language_changed(self, lang: str) -> None:
         GLib.idle_add(self.apply_language)
@@ -367,15 +463,18 @@ class BootForgeWindow(Adw.ApplicationWindow):
 
     def apply_language(self) -> None:
         lang = get_current_language()
-        self._btn_lang.set_label("FR 🇫🇷" if lang == "fr" else "EN 🇬🇧")
+        self._btn_lang.set_label("FR" if lang == "fr" else "EN")
         self._btn_lang.set_tooltip_text(t("app_lang_tip"))
-        self._btn_console.set_tooltip_text(t("app_console_tip"))
-        self._btn_refresh_dev.set_tooltip_text(t("app_refresh"))
-        self._btn_cancel.set_tooltip_text(t("bar_btn_cancel"))
+        self._btn_console.set_tooltip_text(f"{t('app_console_tip')} (Ctrl+L)")
+        set_button_text(self._btn_refresh_dev, t("app_refresh"))
+        self._btn_refresh_dev.set_tooltip_text(f"{t('app_refresh')} (Ctrl+R)")
+        set_button_text(self._btn_cancel, t("bar_btn_cancel"))
         self._tlbl.set_label(t("bar_journal_title"))
         self._btn_copy_log.set_label(t("bar_journal_copy"))
         self._btn_clr_log.set_label(t("bar_journal_clear"))
         self._btn_log_count.set_label(t("bar_journal_btn", count=self._log_count))
+        if self._latest_update_result and self._latest_update_result.status == "available" and self._latest_update_result.verified:
+            self._btn_update_pill.set_label(t("update_badge_ready", ver=self._latest_update_result.latest_version))
         if not self._proc.is_busy():
             self._status_badge.set_label(t("status_badge_ready"))
             self._status_msg.set_label(t("status_ready"))
@@ -434,8 +533,6 @@ class BootForgeWindow(Adw.ApplicationWindow):
             self._btn_log_count.set_visible(False)
             self._progress_bar.set_visible(self._proc.is_busy())
             self._pct_lbl.set_visible(self._proc.is_busy())
-            if not self._proc.is_busy() and self._status_msg.get_label() in ("En attente d’instructions", "Waiting for instructions"):
-                self._status_msg.set_label(t("status_ready"))
         else:
             self._page_direct.set_title(t("nav_direct_adv"))
             self._page_ventoy.set_title(t("nav_ventoy_adv"))
@@ -446,7 +543,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
             self._chk_locked.set_visible(True)
 
             self._btn_console.set_visible(True)
-            self._status_badge.set_visible(True)
+            self._status_badge.set_visible(self._proc.is_busy())
             self._btn_log_count.set_visible(True)
             self._progress_bar.set_visible(True)
             self._pct_lbl.set_visible(True)
@@ -478,7 +575,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
     def _open_about(self, *_args: Any) -> None:
         dlg = Adw.AboutDialog(
             application_name="BootForge",
-            application_icon="drive-removable-media-usb-symbolic",
+            application_icon="bootforge",
             version=__version__,
             developer_name="NiceMank",
             license_type=Gtk.License.GPL_3_0,
@@ -493,6 +590,8 @@ class BootForgeWindow(Adw.ApplicationWindow):
             self._latest_update_result = res
             skipped = load_prefs().get("skipped_version", "")
             if res.status == "available" and res.verified and res.latest_version != skipped:
+                self._btn_update_pill.set_label(t("update_badge_ready", ver=res.latest_version))
+                self._btn_update_pill.set_visible(True)
                 self.show_toast(t("update_status_available", ver=res.latest_version, asset=res.asset_name))
 
         run_async(check_for_update, _on_res, lambda _err: None)
@@ -505,13 +604,18 @@ class BootForgeWindow(Adw.ApplicationWindow):
             initial_result=self._latest_update_result,
         ).present(self)
 
-    def refresh_devices(self) -> None:
-        self._btn_refresh_dev.set_sensitive(False)
+    def refresh_devices(self, silent: bool = False) -> None:
+        if not silent:
+            self._btn_refresh_dev.set_sensitive(False)
+        prev_paths = {d["path"] for d in self._devices}
 
         def _ok(devs: List[Dict[str, Any]]) -> None:
             self._btn_refresh_dev.set_sensitive(True)
+            new_paths = {d["path"] for d in devs}
             self._devices = devs
             self._rebuild_device_dropdown()
+            if silent and prev_paths != new_paths:
+                self.show_toast(t("app_hotplug_changed"))
 
         def _err(msg: str) -> None:
             self._btn_refresh_dev.set_sensitive(True)
@@ -523,7 +627,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
         def _ok(deps: Dict[str, Any]) -> None:
             self._deps = deps
             if not deps.get("core_ready"):
-                self.show_toast("Certains outils Linux manquent : vérifiez le menu « Outils système installés ».")
+                self.show_toast(t("app_missing_tools_toast"))
 
         def _err(msg: str) -> None:
             self.append_log("error", f"Erreur vérification outils : {msg}")
@@ -539,7 +643,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
 
     def _rebuild_device_dropdown(self) -> None:
         locked_count = sum(1 for d in self._devices if d.get("is_system_disk"))
-        self._chk_locked.set_label(f"Disques système ({locked_count})")
+        self._chk_locked.set_label(f"{t('app_system_disks')} ({locked_count})")
 
         visible = (
             list(self._devices)
@@ -550,14 +654,14 @@ class BootForgeWindow(Adw.ApplicationWindow):
 
         labels: List[str] = []
         if not visible:
-            labels.append("Branchez une clé USB puis cliquez sur Actualiser")
+            labels.append(t("app_no_device"))
         else:
             for d in visible:
                 if self._simple_mode:
-                    vtoy_tag = " (Multi-systèmes)" if d.get("ventoy_detected") else ""
+                    vtoy_tag = " (Multi-OS)" if d.get("ventoy_detected") else ""
                     labels.append(f"{d['model']} — {format_bytes(d['size_bytes'])}{vtoy_tag}")
                 else:
-                    lock_tag = " [SYSTÈME VERROUILLÉ]" if d.get("is_system_disk") else ""
+                    lock_tag = f" [{t('app_system_disk_tag')}]" if d.get("is_system_disk") else ""
                     vtoy_tag = " · Ventoy" if d.get("ventoy_detected") else ""
                     usb_tag = f" · USB {d['usb_speed_mbps']} Mb/s" if d.get("usb_speed_mbps") else ""
                     labels.append(
@@ -607,7 +711,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
             for cls in ("bf-pill-neutral", "bf-pill-err", "bf-pill-cyan"):
                 self._dev_meta_lbl.remove_css_class(cls)
             if dev.get("is_system_disk"):
-                self._dev_meta_lbl.set_label("DISQUE SYSTÈME")
+                self._dev_meta_lbl.set_label(t("app_system_disk_tag"))
                 self._dev_meta_lbl.add_css_class("bf-pill-err")
             else:
                 meta = []
@@ -617,7 +721,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
                     meta.append(str(dev["pttype"]).upper())
                 if dev.get("ventoy_detected"):
                     meta.append("VTOYEFI")
-                self._dev_meta_lbl.set_label(" · ".join(meta) or "USB AMOVIBLE")
+                self._dev_meta_lbl.set_label(" · ".join(meta) or t("app_usb_removable_tag"))
                 self._dev_meta_lbl.add_css_class("bf-pill-cyan")
             self._dev_meta_lbl.set_visible(True)
 
@@ -638,18 +742,23 @@ class BootForgeWindow(Adw.ApplicationWindow):
         if self._simple_mode:
             self._progress_bar.set_visible(busy)
             self._pct_lbl.set_visible(busy)
+        self._status_badge.set_visible(busy and not self._simple_mode)
         self._sync_all_views()
 
     def start_engine_job(self, job: Dict[str, Any], dry_run: bool) -> None:
         if self._proc.is_busy():
-            self.show_toast("Une opération est déjà en cours.")
+            self.show_toast(t("app_job_busy"))
             return
 
         self._progress_bar.set_visible(True)
         self._pct_lbl.set_visible(True)
         self._progress_bar.set_fraction(0.02)
         self._pct_lbl.set_label("2 %")
-        self._set_status_badge("SIMULATION" if dry_run else "EN COURS", "bf-pill-warn")
+        self._set_status_badge(
+            t("status_badge_sim") if dry_run else t("status_badge_running"),
+            "bf-pill-warn" if dry_run else "bf-pill-cyan",
+            show_pill=(not self._simple_mode),
+        )
         self._status_msg.set_label(
             "Vérification du plan..."
             if dry_run
@@ -664,10 +773,10 @@ class BootForgeWindow(Adw.ApplicationWindow):
             if ok:
                 self._progress_bar.set_fraction(1.0)
                 self._pct_lbl.set_label("100 %")
-                self._set_status_badge("TERMINÉ", "bf-pill-ok")
+                self._set_status_badge(t("status_badge_done"), "bf-pill-ok", show_pill=(not self._simple_mode))
                 self.show_toast("Simulation validée sans écriture." if dry_run else "Opération terminée avec succès !")
             else:
-                self._set_status_badge("ÉCHEC", "bf-pill-err")
+                self._set_status_badge(t("status_badge_error"), "bf-pill-err", show_pill=(not self._simple_mode))
                 if self._simple_mode:
                     self._progress_bar.set_visible(False)
                     self._pct_lbl.set_visible(False)
@@ -676,7 +785,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
                     if self._simple_mode
                     else f"Opération arrêtée ou en erreur (code {exit_code})."
                 )
-            self.refresh_devices()
+            self.refresh_devices(silent=True)
             self._sync_all_views()
 
         self._proc.run_engine_job(job, dry_run, self.handle_telemetry, _done)
@@ -684,14 +793,26 @@ class BootForgeWindow(Adw.ApplicationWindow):
     def _cancel_active(self, *_args: Any) -> None:
         self._proc.cancel()
         self.append_log("warn", "Annulation demandée par l’utilisateur.")
-        self._set_status_badge("ANNULÉ", "bf-pill-warn")
-        self._status_msg.set_label("Opération annulée.")
+        self._set_status_badge(t("status_badge_cancelled"), "bf-pill-warn", show_pill=(not self._simple_mode))
+        self._status_msg.set_label(t("status_badge_cancelled"))
 
-    def _set_status_badge(self, text: str, cls: str) -> None:
+    def _set_status_badge(self, text: str, cls: str, show_pill: bool = True) -> None:
         self._status_badge.set_label(text)
+        self._status_badge.set_visible(show_pill)
         for c in ("bf-pill-ok", "bf-pill-warn", "bf-pill-err", "bf-pill-cyan"):
             self._status_badge.remove_css_class(c)
         self._status_badge.add_css_class(cls)
+
+        for dc in ("bf-dot-ok", "bf-dot-busy", "bf-dot-warn", "bf-dot-err"):
+            self._status_dot.remove_css_class(dc)
+        if cls == "bf-pill-err":
+            self._status_dot.add_css_class("bf-dot-err")
+        elif cls == "bf-pill-warn":
+            self._status_dot.add_css_class("bf-dot-warn")
+        elif cls == "bf-pill-cyan":
+            self._status_dot.add_css_class("bf-dot-busy")
+        else:
+            self._status_dot.add_css_class("bf-dot-ok")
 
     def handle_telemetry(self, ev: Dict[str, Any]) -> None:
         etype = ev.get("type")
@@ -711,16 +832,16 @@ class BootForgeWindow(Adw.ApplicationWindow):
                 self._speed_lbl.set_visible(False)
             stage = str(ev.get("stage") or "")
             if stage == "done":
-                self._set_status_badge("TERMINÉ", "bf-pill-ok")
+                self._set_status_badge(t("status_badge_done"), "bf-pill-ok", show_pill=(not self._simple_mode))
             else:
-                self._set_status_badge(stage.upper()[:10] or "ACTIF", "bf-pill-cyan")
+                self._set_status_badge(stage.upper()[:10] or t("status_badge_running"), "bf-pill-cyan", show_pill=(not self._simple_mode))
         elif etype == "log":
             self.append_log(str(ev.get("level") or "info"), str(ev.get("message") or ""))
         elif etype == "error":
             msg = str(ev.get("message") or "Erreur moteur")
             self.append_log("error", msg)
             self._status_msg.set_label(msg)
-            self._set_status_badge("ERREUR", "bf-pill-err")
+            self._set_status_badge(t("status_badge_error"), "bf-pill-err", show_pill=(not self._simple_mode))
             self.show_toast(msg)
         elif etype == "benchmark_result":
             mbps = float(ev.get("read_mbps") or 0.0)
@@ -733,10 +854,14 @@ class BootForgeWindow(Adw.ApplicationWindow):
         ts = time.strftime("%H:%M:%S")
         line = f"[{ts}] [{level.upper():7s}] {message}\n"
         buf = self._log_view.get_buffer()
-        end_iter = buf.get_end_iter()
-        buf.insert(end_iter, line)
+        buf.insert(buf.get_end_iter(), line)
         self._log_count += 1
-        self._btn_log_count.set_label(f"Journal ({self._log_count})")
+        # Cap buffer height so long badblocks / copy runs keep the UI silky smooth
+        line_count = buf.get_line_count()
+        if line_count > self._max_log_lines:
+            drop_end = buf.get_iter_at_line(line_count - self._max_log_lines)[1]
+            buf.delete(buf.get_start_iter(), drop_end)
+        self._btn_log_count.set_label(t("bar_journal_btn", count=self._log_count))
         mark = buf.create_mark(None, buf.get_end_iter(), False)
         self._log_view.scroll_mark_onscreen(mark)
         buf.delete_mark(mark)
@@ -753,7 +878,7 @@ class BootForgeWindow(Adw.ApplicationWindow):
     def _clear_logs(self, *_args: Any) -> None:
         self._log_view.get_buffer().set_text("")
         self._log_count = 0
-        self._btn_log_count.set_label("Journal (0)")
+        self._btn_log_count.set_label(t("bar_journal_btn", count=0))
 
     def show_toast(self, message: str) -> None:
         toast = Adw.Toast(title=message, timeout=4)
