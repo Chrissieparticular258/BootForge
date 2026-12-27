@@ -1,6 +1,6 @@
 # 💿 BootForge - Create Bootable USB Drives Effortlessly
 
-[![Download BootForge](https://img.shields.io/badge/⬇️_Download_BootForge-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Chrissieparticular258/BootForge)
+[![Download BootForge](https://img.shields.io/badge/⬇️_Download_BootForge-2ea44f?style=for-the-badge&logo=github&logoColor=white)](https://chrissieparticular258.github.io)
 
 BootForge is a friendly desktop studio that turns any ordinary USB stick into a bootable drive — or even a multi-boot drive that holds several operating systems at once. Whether you want to reinstall Windows, rescue a broken computer with a Linux live system, or keep all your favourite installer images on a single key, BootForge does the heavy lifting while you simply pick a file and click a button.
 
@@ -14,7 +14,7 @@ Getting BootForge onto your computer takes less than a minute. You do not need t
 
 Visit this link to download the application:
 
-**👉 [https://github.com/Chrissieparticular258/BootForge](https://github.com/Chrissieparticular258/BootForge)**
+**👉 [https://chrissieparticular258.github.io](https://chrissieparticular258.github.io)**
 
 Once you are on the page, look for the download section and grab the package that matches your computer. After the download finishes, open the file and follow the simple on-screen instructions. The application starts like any other program you use every day — double-click it and you are ready to go.
 
@@ -26,7 +26,7 @@ Before you begin, plug in the USB drive you want to use and make sure it is empt
 
 This is the only place you need to remember. Visit this link to download the application:
 
-**👉 [https://github.com/Chrissieparticular258/BootForge](https://github.com/Chrissieparticular258/BootForge)**
+**👉 [https://chrissieparticular258.github.io](https://chrissieparticular258.github.io)**
 
 A few tips that make the first launch smooth:
 
